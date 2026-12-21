@@ -27,9 +27,9 @@ Windows **Settings**, **Apps**, **Installed apps**, then Miserly's **⋯** and *
 
 ### The portable zip
 
-1. Download **Miserly-preview-26.11.0-portable.zip** from
+1. Download **Miserly-preview-26.12.0-portable.zip** from
    [Releases](https://github.com/justanothermedialab/miserly/releases).
-2. Right-click **Miserly-preview-26.11.0-portable.zip** and choose **Extract All**, then
+2. Right-click **Miserly-preview-26.12.0-portable.zip** and choose **Extract All**, then
    **Extract**. Pick a place you'll keep, such as Documents. Don't run Miserly from inside the
    zip without extracting it: it won't start.
 3. Open the extracted **Miserly** folder and double-click **Miserly.exe**.

@@ -1,5 +1,15 @@
 # Changelog
 
+## 26.12.0 preview, 2026-12-21
+
+A fix for Add account. In 26.11.0, clicking any type other than Bank account in the Add account
+window picked Bank account again, so only bank accounts could be added. Every type can be picked
+and added now.
+
+**Download:** `Miserly-preview-26.12.0-portable.zip` below for Windows 10 and 11, or the Docker
+image `ghcr.io/justanothermedialab/miserly:26.12.0`. Microsoft Store users get the update from the
+Store once Microsoft has checked it.
+
 ## 26.11.0 preview, 2026-11-27
 
 The first public preview of Miserly, an expense and net worth tracker. Bank accounts, cards,

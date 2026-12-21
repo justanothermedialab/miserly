@@ -31,7 +31,7 @@ accounts, cards, stocks, mutual funds, property and loans into one net worth, in
 choose. PPF, EPF, NPS and lakhs and crores are built in too. No bank logins, and your data stays on
 your computer or your own server.
 
-**Status:** preview 26.11.0. It works and has tests, but it's new, so keep a backup of your data file.
+**Status:** preview 26.12.0. It works and has tests, but it's new, so keep a backup of your data file.
 
 ![The register of a bank account: date, payee, category, withdrawal, deposit and a running balance](images/register.png)
 
@@ -72,7 +72,7 @@ keeps it up to date. Your data is one file in **Miserly data** in your user fold
 
 **Or the portable zip,** with no install:
 
-1. Download `Miserly-preview-26.11.0-portable.zip` from
+1. Download `Miserly-preview-26.12.0-portable.zip` from
    [Releases](https://github.com/justanothermedialab/miserly/releases).
 2. Unzip it and open `Miserly.exe`.
 3. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**. This

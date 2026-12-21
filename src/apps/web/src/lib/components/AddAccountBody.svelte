@@ -77,19 +77,23 @@
 	let todayIso = $state(today());
 
 	// Each request is a fresh object: open, fresh, on the asked type (a section's Add account).
+	// Only `request` is tracked: the reset reads selectedKey and base, and tracking them re-ran it
+	// on every pick, putting Bank account back (26.11.0: only Bank accounts could be made).
 	$effect(() => {
 		const r = request;
 		if (!r) return;
-		// A section's Add account opens on that type's first entry (Loans: Home loan).
-		selectedKey = (allEntries.find((e) => e.type === r.type) ?? allEntries[0])?.key ?? 'bank:Bank account';
-		// Folded each time it opens, unless it opens on a type inside (a PPF section's Add account).
-		const g = groupOf(selectedKey);
-		unfolded = g && FOLDED_GROUPS[g] ? { [g]: true } : {};
-		amount = '';
-		currency = base;
-		errors = {};
-		todayIso = today();
-		open = true;
+		untrack(() => {
+			// A section's Add account opens on that type's first entry (Loans: Home loan).
+			selectedKey = (allEntries.find((e) => e.type === r.type) ?? allEntries[0])?.key ?? 'bank:Bank account';
+			// Folded each time it opens, unless it opens on a type inside (a PPF section's Add account).
+			const g = groupOf(selectedKey);
+			unfolded = g && FOLDED_GROUPS[g] ? { [g]: true } : {};
+			amount = '';
+			currency = base;
+			errors = {};
+			todayIso = today();
+			open = true;
+		});
 	});
 
 	async function pickEntry(key: string) {
