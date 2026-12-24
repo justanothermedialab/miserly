@@ -979,7 +979,8 @@ export async function runImport(
       reconcileMarks(t, target.id, nowIso);
     }
 
-    // Payee projections (F3): used on the account, remembered category per payee (the latest row's).
+    // Payee projections (F3): used on the account, remembered category per payee (the latest row's), but only
+    // where the person has none: the file's took the place of theirs, and Undo had nothing to put back.
     for (const p of projections.values()) {
       await pace();
       const ap = t.select().from(schema.accountPayee).where(and(eq(schema.accountPayee.accountId, p.accountId), eq(schema.accountPayee.payeeId, p.payeeId))).get();
@@ -988,7 +989,7 @@ export async function runImport(
       const up = t.select().from(schema.userPayee).where(and(eq(schema.userPayee.userId, userId), eq(schema.userPayee.payeeId, p.payeeId))).get();
       if (up) {
         t.update(schema.userPayee)
-          .set({ lastUsedAt: nowIso, updatedAt: nowIso, ...(p.categoryId ? { lastCategoryId: p.categoryId } : {}) })
+          .set({ lastUsedAt: nowIso, updatedAt: nowIso, ...(p.categoryId && up.lastCategoryId === null ? { lastCategoryId: p.categoryId } : {}) })
           .where(and(eq(schema.userPayee.userId, userId), eq(schema.userPayee.payeeId, p.payeeId)))
           .run();
       } else {
@@ -1072,6 +1073,8 @@ export interface UndoCheck {
   readonly refusal: string | null;
   /** Rows typed into the imported accounts since (removed with them). */
   readonly typedSince: number;
+  /** Transfers between those and the person's other accounts: their half there stays, as a plain row. */
+  readonly halvesKept: number;
 }
 
 /** The accounts an import made (and the accounts made with them, an EPF's EPS), still here. */
@@ -1096,18 +1099,19 @@ function importedAccountIds(db: AppDb, importId: string): string[] {
 export function undoCheck(database: Db, userId: string, importId: string): UndoCheck {
   const { db, sqlite } = database;
   const imp = db.select().from(schema.imports).where(eq(schema.imports.id, importId)).get();
-  if (!imp || imp.userId !== userId || imp.undoneAt !== null) return { refusal: 'That import is already undone.', typedSince: 0 };
+  if (!imp || imp.userId !== userId || imp.undoneAt !== null) return { refusal: 'That import is already undone.', typedSince: 0, halvesKept: 0 };
   const latest = listImports(database, userId)[0];
-  if (latest?.id !== importId) return { refusal: 'Undo the later import first.', typedSince: 0 };
+  if (latest?.id !== importId) return { refusal: 'Undo the later import first.', typedSince: 0, halvesKept: 0 };
   const accounts = importedAccountIds(db, importId);
   for (const id of accounts) {
     const shared = sqlite.prepare('SELECT 1 FROM account_members WHERE account_id = ? AND deleted_at IS NULL LIMIT 1').get(id);
     if (shared) {
       const name = db.select({ name: schema.accounts.name }).from(schema.accounts).where(eq(schema.accounts.id, id)).get()?.name ?? 'An account';
-      return { refusal: `${name} was shared after the import. Stop sharing it, then undo.`, typedSince: 0 };
+      return { refusal: `${name} was shared after the import. Stop sharing it, then undo.`, typedSince: 0, halvesKept: 0 };
     }
   }
   let typedSince = 0;
+  let halvesKept = 0;
   if (accounts.length > 0) {
     const q = sqlite.prepare(
       `SELECT COUNT(*) AS n FROM transactions t
@@ -1115,8 +1119,16 @@ export function undoCheck(database: Db, userId: string, importId: string): UndoC
           AND NOT EXISTS (SELECT 1 FROM import_items i WHERE i.import_id = ? AND i.kind = 'transaction' AND i.our_id = t.id)`,
     );
     for (const id of accounts) typedSince += (q.get(id, importId) as { n: number }).n;
+    const list = accounts.map(() => '?').join(',');
+    halvesKept = (sqlite
+      .prepare(
+        `SELECT COUNT(*) AS n FROM transactions t JOIN transactions p ON p.id = t.transfer_partner_id
+          WHERE t.deleted_at IS NULL AND p.account_id IN (${list}) AND t.account_id NOT IN (${list})
+            AND NOT EXISTS (SELECT 1 FROM import_items i WHERE i.import_id = ? AND i.kind = 'transaction' AND i.our_id = t.id)`,
+      )
+      .get(...accounts, ...accounts, importId) as { n: number }).n;
   }
-  return { refusal: null, typedSince };
+  return { refusal: null, typedSince, halvesKept };
 }
 
 /**

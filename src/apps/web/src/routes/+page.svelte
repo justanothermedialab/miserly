@@ -10,6 +10,7 @@
 	under the headline, "Shared with others: ₹X (your share ₹Y)" opens the joint accounts' breakdown.
 -->
 <script lang="ts">
+	import { BALANCE_ADJUSTMENT_CATEGORY_ID, noPayeeName } from '$lib/row-name';
 	import { foldIn, foldOut } from '$lib/motion';
 	import Figure from '$lib/components/Figure.svelte';
 	import { PageHeader, Section } from '$lib/components/layout';
@@ -28,11 +29,15 @@
 	import { ArrowLeftRight, ChevronDown, ExternalLink, Plus } from '@lucide/svelte';
 	import ImportCard from '$lib/components/ImportCard.svelte';
 	import { linkTo } from '$lib/links';
+	import PhoneEmpty from '$lib/components/phone/PhoneEmpty.svelte';
+	import PhoneHome from '$lib/components/phone/PhoneHome.svelte';
+	import { usePhone } from '$lib/phone-context.svelte';
 	import { rowLink } from '$lib/row-link';
 	import { openAddAccount } from '$lib/add-account';
 
 	let { data }: { data: PageData } = $props();
 	const m = useMoney();
+	const phone = usePhone();
 
 	let allocBy = $state<'class' | 'liquidity'>('class');
 	let sharedOpen = $state(false);
@@ -74,6 +79,8 @@
 	const spentSoFar = $derived(mtd.thisMonth[mtd.thisMonth.length - 1] ?? 0);
 	// D1 RD9: a comparison of spending is written in words and coloured by what it means.
 	const vsLast = $derived(spentSoFar - mtd.lastMonthByThisDay);
+	// A month with no spending recorded (a first month's) is nothing to compare with.
+	const hasLast = $derived(mtd.lastMonthCumulative.some((v) => v !== 0));
 	// S6: against the average month as well (all three on one chart).
 	const avg = $derived(mtd.average);
 	const vsAvg = $derived(avg ? spentSoFar - avg.byThisDay : 0);
@@ -118,7 +125,10 @@
 	const guide = linkTo('userGuide');
 </script>
 
-{#if !data.summary.hasOpenAccounts}
+{#if !data.summary.hasOpenAccounts && phone.current}
+	<h1 class="sr-only">Dashboard</h1>
+	<PhoneEmpty icon="accounts" title="Start with your first account" text="Your net worth is built from your accounts. A bank account is a good start." action={{ label: 'Add account', run: () => openAddAccount() }} second={{ label: 'Import from Actual Budget', href: '/settings/import' }} />
+{:else if !data.summary.hasOpenAccounts}
 	<!-- First run: a real next-step panel, not a bare sentence. -->
 	<Card.Root class="mx-auto mt-8 max-w-140">
 		<Card.Content class="flex flex-col gap-3 p-3">
@@ -145,6 +155,8 @@
 			{/if}
 		</Card.Content>
 	</Card.Root>
+{:else if phone.current}
+	<PhoneHome {data} liquidity={LIQUIDITY} classColour={moduleColour} />
 {:else}
 	<PageHeader title="Dashboard">
 		{#snippet headline()}
@@ -279,7 +291,7 @@
 											<a href={txHref(row)} class="hover:underline">{row.accountName}</a>
 											<span class="ml-1 text-body text-text-muted">Value update</span>
 										{:else}
-											<a href={txHref(row)} class="hover:underline">{row.payeeName ?? row.categoryName ?? row.accountName}</a>
+											<a href={txHref(row)} class="hover:underline">{row.payeeName ?? (row.categoryId === BALANCE_ADJUSTMENT_CATEGORY_ID ? noPayeeName(row) : (row.categoryName ?? row.accountName))}</a>
 											<span class="ml-1 text-body text-text-muted">{row.categoryName ?? 'Uncategorized'}</span>
 										{/if}
 										{#if row.isSharedAccount && row.enteredByName}<span class="ml-1 text-body text-text-muted"
@@ -317,14 +329,16 @@
 				</div>
 				<!-- D1 RD9: in words, coloured by meaning (less spending is good). `text-pretty`: a narrow
 				     window breaks the sentence earlier rather than leave "day" alone on a line. -->
-				<div class="text-body text-pretty {vsLast < 0 ? 'text-pos' : vsLast > 0 ? 'text-neg' : 'text-text-muted'}">
-					{#if vsLast === 0}
-						The same as by this day in {monthName(mtd.lastMonth)}
-					{:else}
-						<span class="num">{m.money(Math.abs(vsLast))}</span>
-						{vsLast < 0 ? 'less' : 'more'} than by this day in {monthName(mtd.lastMonth)}
-					{/if}
-				</div>
+				{#if hasLast}
+					<div class="text-body text-pretty {vsLast < 0 ? 'text-pos' : vsLast > 0 ? 'text-neg' : 'text-text-muted'}">
+						{#if vsLast === 0}
+							The same as by this day in {monthName(mtd.lastMonth)}
+						{:else}
+							<span class="num">{m.money(Math.abs(vsLast))}</span>
+							{vsLast < 0 ? 'less' : 'more'} than by this day in {monthName(mtd.lastMonth)}
+						{/if}
+					</div>
+				{/if}
 				{#if avg}
 					<div class="text-body text-pretty {vsAvg < 0 ? 'text-pos' : vsAvg > 0 ? 'text-neg' : 'text-text-muted'}">
 						{#if vsAvg === 0}
@@ -337,7 +351,7 @@
 				<div class="mt-2">
 					<SpendingPace
 						thisMonth={mtd.thisMonth}
-						lastMonth={mtd.lastMonthCumulative}
+						lastMonth={hasLast ? mtd.lastMonthCumulative : null}
 						thisLabel={monthName(mtd.month)}
 						lastLabel={monthName(mtd.lastMonth)}
 						average={avg?.cumulative ?? null}

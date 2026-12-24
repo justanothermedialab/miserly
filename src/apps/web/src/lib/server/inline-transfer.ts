@@ -21,6 +21,7 @@ import {
 import { createTransfer, CurrencyMismatchError, SelfTransferError } from '$lib/server/transfers';
 import { TRANSFER_PREFIX, accountLabel, namedBy, sharedNames, type TransferTarget } from '$lib/transfer-targets';
 import { MODULE_PROFILES } from '$lib/modules';
+import { amountProblem } from '$lib/server/validation';
 
 export { TRANSFER_PREFIX };
 
@@ -87,14 +88,20 @@ export interface InlineTransferInput {
 	received: string; // the other account's amount, as typed; only read across currencies
 }
 
-/** Field errors for the form, or null when the pair was created. Not-found errors are rethrown for
- *  the caller to map (the register 404s, Quick Add names the field). */
-export async function addInlineTransfer(
+/** Field errors for the form, or null when the pair was created. */
+export async function addInlineTransfer(db: Db, userId: string, selfId: string, input: InlineTransferInput): Promise<Record<string, string> | null> {
+	const made = await createInlineTransfer(db, userId, selfId, input);
+	return typeof made === 'string' ? null : made;
+}
+
+/** The new row's id on `selfId`'s side (Undo deletes the pair by it), or the form's field errors.
+ *  Not-found errors are rethrown for the caller to map (the register 404s, Quick Add names the field). */
+export async function createInlineTransfer(
 	db: Db,
 	userId: string,
 	selfId: string,
 	input: InlineTransferInput
-): Promise<Record<string, string> | null> {
+): Promise<Record<string, string> | string> {
 	const targets = await transferTargetsFor(db, userId);
 	const self = targets.find((t) => t.id === selfId)?.account;
 	const resolved = resolveTransferTarget(targets, selfId, input.payeeName, input.transferAccountId);
@@ -109,7 +116,8 @@ export async function addInlineTransfer(
 		const receivedInput = input.received.trim();
 		if (!/^\d+(\.\d{1,2})?$/u.test(receivedInput)) return { received: `Enter the amount in ${target.currency}` };
 		const receivedPaise = Math.round(Number(receivedInput) * 100);
-		if (!Number.isSafeInteger(receivedPaise) || receivedPaise <= 0) return { received: 'Enter a positive amount' };
+		const problem = amountProblem(receivedPaise);
+		if (problem) return { received: problem };
 		if (outflow) {
 			fx.toAmountPaise = receivedPaise; // self (source) → target (destination)
 		} else {
@@ -118,7 +126,7 @@ export async function addInlineTransfer(
 		}
 	}
 	try {
-		await createTransfer(db, { userId }, {
+		const made = await createTransfer(db, { userId }, {
 			fromId: outflow ? selfId : target.id,
 			toId: outflow ? target.id : selfId,
 			amountPaise: sourceAmountPaise,
@@ -129,7 +137,7 @@ export async function addInlineTransfer(
 			categoryId: self && transferTakesCategory(self.type, target.type) ? input.categoryId : null,
 			...fx
 		});
-		return null;
+		return outflow ? made.fromTxId : made.toTxId;
 	} catch (err) {
 		if (err instanceof ClosedAccountError || err instanceof CurrencyMismatchError) return { _: err.message };
 		if (err instanceof SelfTransferError) return { payee: err.message };

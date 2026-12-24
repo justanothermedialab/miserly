@@ -2,7 +2,7 @@
   AccountMenu.svelte — you, top right of the title bar, just left of the window buttons (owner
   Microsoft's title-bar guidance puts the person picture there, as Teams, Excel, Mercury,
   Ghostfolio and Kite do). About the account only, as Teams' profile menu is: your name, login and
-  group, Change password (a dialog: three fields, like Add account), Switch account, Sign out.
+  group, Change password (a dialog: three fields, like Add account), Switch member, Sign out.
   Settings is in the "…" beside it (MoreMenu); Categories and Payees are places in the sidebar.
 -->
 <script lang="ts">
@@ -20,17 +20,13 @@
 	import Tooltip from '$lib/components/Tooltip.svelte';
 	import StatusBar from '$lib/components/StatusBar.svelte';
 	import { memberColour } from '$lib/member-colour';
+	import { initialsOf } from '$lib/initials';
 
 	type User = { username: string; displayName?: string | null; role?: string } | null;
 	const user = $derived((page.data as { user?: User }).user ?? null);
 	const circleName = $derived((page.data as { circleName?: string | null }).circleName ?? null);
 	const name = $derived(user?.displayName ?? user?.username ?? '');
-	const initials = $derived(
-		(name.trim().split(/\s+/).length > 1
-			? name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('')
-			: name.trim().slice(0, 2)
-		).toUpperCase()
-	);
+	const initials = $derived(initialsOf(name));
 	let signOutForm = $state<HTMLFormElement | null>(null);
 	let switchForm = $state<HTMLFormElement | null>(null);
 
@@ -84,7 +80,7 @@
 			<DropdownMenu.Separator />
 			<DropdownMenu.Item onSelect={() => switchForm?.requestSubmit()}>
 				<Users size={16} aria-hidden="true" />
-				Switch account
+				Switch member
 			</DropdownMenu.Item>
 			<DropdownMenu.Item onSelect={() => signOutForm?.requestSubmit()}>
 				<LogOut size={16} aria-hidden="true" />
@@ -93,7 +89,7 @@
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 	<form bind:this={signOutForm} method="POST" action="/signout" hidden></form>
-	<!-- Switch account: sign out, then a clean sign-in for another member. -->
+	<!-- Switch member: sign out, then a clean sign-in for another member. -->
 	<form bind:this={switchForm} method="POST" action="/signout?switch=1" hidden></form>
 
 	<Dialog.Root bind:open={pwOpen}>
@@ -124,6 +120,8 @@
 						};
 					}}
 				>
+					<!-- Not seen: it tells a password manager whose password is changing. -->
+					<input type="text" name="username" autocomplete="username" value={user.username} readonly hidden />
 					<div class="flex flex-col gap-1">
 						<Label for="pw-current" class={fieldLabel}>Current password</Label>
 						<Input id="pw-current" name="currentPassword" type="password" required autocomplete="current-password" />

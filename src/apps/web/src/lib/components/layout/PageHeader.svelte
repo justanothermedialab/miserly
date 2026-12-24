@@ -41,7 +41,7 @@
 			{/if}
 			{#if headline}<div class={badge || meta ? 'mt-1' : ''}>{@render headline()}</div>{/if}
 		</div>
-		{#if actions}<div class="flex shrink-0 flex-wrap items-end gap-control">{@render actions()}</div>{/if}
+		{#if actions}<div class="flex shrink-0 flex-wrap items-end gap-control tight:shrink phone:shrink">{@render actions()}</div>{/if}
 	</header>
 {:else}
 	<h1 class="sr-only">{title}</h1>

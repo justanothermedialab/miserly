@@ -31,6 +31,16 @@ export function isRealDate(s: string): boolean {
 }
 
 /**
+ * What to say of a typed date whose year is a slip of the keys ("0026", "2206"); null for a likely one.
+ * 1900 leaves room for an old house, ten years ahead for a payment already agreed. Only for dates a person
+ * types: a file brought in from another app, and a row that already has such a date, are left alone.
+ */
+export function yearProblem(iso: string, todayIso: string): string | null {
+  const y = Number(iso.slice(0, 4));
+  return y >= 1900 && y <= Number(todayIso.slice(0, 4)) + 10 ? null : `Check the year: ${iso.slice(0, 4)}`;
+}
+
+/**
  * A stored 'YYYY-MM-DD' that is not a day of the calendar, read as the nearest day of its year
  * and month that is: '2026-02-31' as '2026-02-28', '2026-13-01' as '2026-12-01'. Every write
  * refuses such a date (`isRealDate`), so only a hand edit of the file or a bug can store one; the
@@ -64,6 +74,30 @@ export function formatDate(iso: string): string {
   if (!p) return iso;
   const [y, mo, d] = p;
   return `${d} ${MONTHS[mo - 1]} ${y}`;
+}
+
+/**
+ * A moment, from its day and time where the person is ('2026-12-24 09:12'): "Today, 9:12 AM",
+ * "Yesterday, 9:05 AM", then "20 Dec 2026, 9:05 AM".
+ */
+export function formatMoment(local: string, todayIso: string): string {
+  const [day = '', time = ''] = local.split(' ');
+  const [h = 0, m = 0] = time.split(':').map(Number);
+  const daysAgo = Math.round((Date.parse(todayIso) - Date.parse(day)) / 86_400_000);
+  const name = daysAgo === 0 ? 'Today' : daysAgo === 1 ? 'Yesterday' : formatDate(day);
+  return `${name}, ${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+/** A day's heading in the phone's lists: "Today", "Tue, 13 Oct", with the year when it isn't this one. */
+export function formatDay(iso: string, todayIso: string): string {
+  if (iso === todayIso) return 'Today';
+  const p = parts(iso);
+  if (!p) return iso;
+  const [y, mo, d] = p;
+  const day = `${WEEKDAYS[new Date(Date.UTC(y, mo - 1, d)).getUTCDay()]}, ${d} ${MONTHS[mo - 1]}`;
+  return iso.slice(0, 4) === todayIso.slice(0, 4) ? day : `${day} ${y}`;
 }
 
 /**

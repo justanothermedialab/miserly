@@ -195,6 +195,18 @@ beg for in YNAB/Quicken/Moneydance and rarely get ([YNAB request](https://steamc
    To categorize and in Reports' "Uncategorized" for good. Actual allows every edit on a closed
    account (closing hides only Import and bank sync, checked in its source); we keep the money
    frozen.
+9. **Set category on a selection can be undone** (2026-12-22):
+   the message carries Undo, as Delete's does, on Transactions and in an account. Each row gets back
+   the category it had; one changed again since, or whose old category was deleted, stays as it is.
+10. **A changed amount can be undone** (2026-12-23), in the window and on the phone; a value
+    update too (S3 RD11), and the starting balance typed in its row. *In the window* the message floats over the
+    bottom of the page for ten seconds ("Swiggy changed from ₹450.00 to ₹540.00. Undo"): no row moves, and a cell being
+    typed in is never under it. *On the phone* it is the message that says "Saved". Undo puts back everything that save
+    changed, a transfer's other half and the row's place in its day included, and Ctrl+Z does the same outside a text
+    field. Only the last change is offered. It is refused, and says so, once the same thing was changed again, the row
+    was deleted, or its account closed; a later change to something else, such as the note, stays. Not offered when
+    only the payee, category, date or note changed. The server keeps the last 20 changes of each person in memory,
+    so a restart forgets them.
 
 > **Build reconciliation (2026-07-12 — see F1 Resolved decisions 9–11):** the opening balance is a
 > dated **column**, not a transaction row, so "editing the opening-balance transaction" (the edge case

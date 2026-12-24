@@ -44,7 +44,7 @@ describe('accentTokens', () => {
 
 describe('the curated CSS', () => {
 	const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
-	it.each([['teal', '#038387']])('%s in app.css is the solver output for its seed', (name, seed) => {
+	it.each([['blue', '#0078d4'], ['teal', '#038387']])('%s in app.css is the solver output for its seed', (name, seed) => {
 		for (const line of accentCss(name, accentTokens(seed)!).split('\n')) expect(css).toContain(line);
 	});
 
@@ -66,7 +66,7 @@ describe('normalizeAccent', () => {
 		expect(normalizeAccent('teal')).toBe('teal');
 		expect(normalizeAccent('lime')).toBe('lime');
 		expect(normalizeAccent('coral')).toBe('lime');
-		expect(normalizeAccent('blue')).toBe('teal');
+		expect(normalizeAccent('blue')).toBe('blue');
 		expect(normalizeAccent('indigo')).toBe('teal');
 		expect(normalizeAccent('purple')).toBe('lime');
 		expect(normalizeAccent('plum')).toBe('lime');

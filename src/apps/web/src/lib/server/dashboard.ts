@@ -38,6 +38,7 @@
  * applies the single current rate across all of history (D3).
  * ============================================================================
  */
+import { narrows, type TxFilter } from '$lib/tx-filter';
 import { and, inArray, isNull } from 'drizzle-orm';
 import {
   Money,
@@ -77,6 +78,7 @@ import {
 import { loadRateTable } from './rates';
 import { ledgerCuts, cutViews, todayCuts } from './ledger-cuts';
 import { listedNoteSql } from './listed-notes';
+import { addedSql, type FeedCursor } from './feed-order';
 import { baseCurrency } from './settings';
 import { MODULE_PROFILES, moduleProfile, paidOutRate, sectionTypeOf } from '../modules';
 import { transferTakesCategory } from './transactions';
@@ -764,6 +766,7 @@ interface FeedRow {
   accountName: string;
   date: string;
   sequence: number;
+  added: string;
   amountPaise: number;
   currency: string;
   kind: 'ordinary' | 'valuationMark';
@@ -801,26 +804,9 @@ function inList(ids: readonly string[], prefix: string): { sql: string; params: 
   return { sql: names.join(','), params };
 }
 
-/** Where a page of the feed ends: the last row's place in `(date, sequence, id)`, newest first.
- *  The id breaks ties between accounts (`sequence` counts within one account's day). */
-export interface ActivityCursor {
-  readonly date: string;
-  readonly sequence: number;
-  readonly id: string;
-}
-
-/** A cursor as the page carries it (`date|sequence|id`), and back; null when unreadable. */
-export function cursorText(c: ActivityCursor): string {
-  return `${c.date}|${c.sequence}|${c.id}`;
-}
-export function parseCursor(text: string | null | undefined): ActivityCursor | null {
-  const m = /^(\d{4}-\d{2}-\d{2})\|(-?\d{1,15})\|([\w-]{1,64})$/u.exec(text ?? '');
-  return m ? { date: m[1]!, sequence: Number(m[2]), id: m[3]! } : null;
-}
-
 /**
  * D4 recent activity: the most recent transactions across the viewer's OPEN
- * visible accounts, newest first by (date, sequence). Transfers are collapsed to
+ * visible accounts, newest first (feed-order.ts). Transfers are collapsed to
  * ONE "Transfer A → B" entry (never both legs — a double-counted transfer is a
  * defect). The counterpart-name join is visibility-gated, so a cross-member
  * transfer never leaks the other account's name to a non-holder. Read-only: rows
@@ -855,11 +841,15 @@ export async function activityPage(
   opts: {
     readonly limit: number;
     readonly q?: string;
-    readonly after?: ActivityCursor | null;
+    readonly after?: FeedCursor | null;
     readonly notes?: boolean;
     readonly ids?: readonly string[];
+    /** The phone's Filter (its `sort` is the page's): only rows that match all of it. */
+    readonly filter?: TxFilter;
+    /** Only how many there are: no rows, and `total` set. */
+    readonly countOnly?: boolean;
   },
-): Promise<{ rows: ActivityRow[]; next: ActivityCursor | null }> {
+): Promise<{ rows: ActivityRow[]; next: FeedCursor | null; total?: number }> {
   const { db, sqlite } = database;
   const n = opts.limit;
 
@@ -890,6 +880,22 @@ export async function activityPage(
   // transfer is shown once, at the leg that sorts first. Never NULL: `NOT` of a NULL drops the row.
   const partnerInFeed = `(cpa.id IS NOT NULL AND pt.deleted_at IS NULL AND cpa.id IN (${feedIn.sql}))`;
 
+  // The time added is read only where the day is the same: it is a look-up for each row.
+  const partnerFirst = `(pt.date > t.date OR (pt.date = t.date AND (${addedSql('pt')}, pt.sequence, pt.id) > (${addedSql('t')}, t.sequence, t.id)))`;
+
+  const from = `FROM transactions t
+       JOIN accounts acc         ON acc.id = t.account_id
+       LEFT JOIN categories cat  ON cat.id = t.category_id
+       LEFT JOIN payees p        ON p.id   = t.payee_id
+       LEFT JOIN transactions pt ON pt.id  = t.transfer_partner_id
+       LEFT JOIN accounts cpa    ON cpa.id = pt.account_id AND cpa.id IN (${cpIn.sql}) AND ${heldRowSql('pt', '@viewer')}
+       LEFT JOIN categories pcat ON pcat.id = pt.category_id
+       LEFT JOIN users u         ON u.id   = t.entered_by
+       LEFT JOIN users ao        ON ao.id  = acc.owner_id
+       LEFT JOIN users cpo       ON cpo.id = cpa.owner_id
+       WHERE t.account_id IN (${feedIn.sql})
+         AND t.deleted_at IS NULL
+         AND ${heldRowSql('t', '@viewer')}`;
   const select = (where: string, limit: number, params: Record<string, unknown>): (FeedRow & { partnerInFeed: number })[] =>
     sqlite
       .prepare(
@@ -899,6 +905,7 @@ export async function activityPage(
          acc.name              AS accountName,
          t.date                AS date,
          t.sequence            AS sequence,
+         ${addedSql('t')} AS added,
          t.amount_paise        AS amountPaise,
          acc.currency          AS currency,
          t.kind                AS kind,
@@ -915,7 +922,9 @@ export async function activityPage(
          cpa.currency          AS counterpartCurrency,
          pt.amount_paise       AS counterpartAmountPaise,
          t.mark_target_paise   AS markTargetPaise,
-         u.display_name        AS enteredByName,
+         -- With the other half hidden this names it ("From Alice"): never the viewer to themself.
+         CASE WHEN t.transfer_partner_id IS NOT NULL AND cpa.id IS NULL AND t.entered_by = @viewer
+              THEN NULL ELSE u.display_name END AS enteredByName,
          ${opts.notes === false ? 'NULL' : listedNoteSql('t.notes')} AS notes,
          t.category_id         AS categoryId,
          t.updated_at          AS updatedAt,
@@ -924,21 +933,9 @@ export async function activityPage(
          CASE WHEN cpa.id IS NOT NULL THEN pt.category_id END AS partnerCategoryId,
          CASE WHEN cpa.id IS NOT NULL THEN pcat.name END      AS partnerCategoryName,
          CASE WHEN ${partnerInFeed} THEN 1 ELSE 0 END         AS partnerInFeed
-       FROM transactions t
-       JOIN accounts acc         ON acc.id = t.account_id
-       LEFT JOIN categories cat  ON cat.id = t.category_id
-       LEFT JOIN payees p        ON p.id   = t.payee_id
-       LEFT JOIN transactions pt ON pt.id  = t.transfer_partner_id
-       LEFT JOIN accounts cpa    ON cpa.id = pt.account_id AND cpa.id IN (${cpIn.sql}) AND ${heldRowSql('pt', '@viewer')}
-       LEFT JOIN categories pcat ON pcat.id = pt.category_id
-       LEFT JOIN users u         ON u.id   = t.entered_by
-       LEFT JOIN users ao        ON ao.id  = acc.owner_id
-       LEFT JOIN users cpo       ON cpo.id = cpa.owner_id
-       WHERE t.account_id IN (${feedIn.sql})
-         AND t.deleted_at IS NULL
-         AND ${heldRowSql('t', '@viewer')}
+       ${from}
          ${where}
-       ORDER BY t.date DESC, t.sequence DESC, t.id DESC
+       ORDER BY t.date DESC, added DESC, t.sequence DESC, t.id DESC
        LIMIT @limit`,
       )
       .all({ viewer: userId, ...feedIn.params, ...cpIn.params, limit, ...params }) as (FeedRow & { partnerInFeed: number })[];
@@ -948,15 +945,49 @@ export async function activityPage(
     ? `AND (p.display_name LIKE @q ESCAPE '!' OR cat.name LIKE @q ESCAPE '!' OR (cpa.id IS NOT NULL AND pcat.name LIKE @q ESCAPE '!') OR acc.name LIKE @q ESCAPE '!'
               OR cpa.name LIKE @q ESCAPE '!' OR t.notes LIKE @q ESCAPE '!' OR (cpa.id IS NOT NULL AND pt.notes LIKE @q ESCAPE '!')${amountSearch ? ` OR printf('%.2f', abs(t.amount_paise) / 100.0) LIKE @qa` : ''})`
     : '';
+  const f = opts.filter && narrows(opts.filter) ? opts.filter : null;
+  const plain = `t.kind = 'ordinary' AND t.transfer_partner_id IS NULL`;
+  const TYPES: Record<TxFilter['type'], string> = {
+    all: '',
+    income: `AND ${plain} AND t.amount_paise > 0`,
+    expense: `AND ${plain} AND t.amount_paise < 0`,
+    transfer: 'AND t.transfer_partner_id IS NOT NULL',
+    mark: `AND t.kind = 'valuationMark'`,
+    uncategorized: `AND ${plain} AND t.category_id IS NULL`,
+  };
+  // A transfer matches by either side's account or category, when the viewer can see that side.
+  const filterSql = f
+    ? `${TYPES[f.type]}
+       ${f.payee ? 'AND p.display_name = @fp' : ''}
+       ${f.category ? 'AND (t.category_id = @fc OR (cpa.id IS NOT NULL AND pt.category_id = @fc))' : ''}
+       ${f.account ? 'AND (t.account_id = @fa OR cpa.id = @fa)' : ''}
+       ${f.from ? 'AND t.date >= @ff' : ''} ${f.to ? 'AND t.date <= @ft' : ''}`
+    : '';
+  const filterParams = f ? { ...(f.payee ? { fp: f.payee } : {}), ...(f.category ? { fc: f.category } : {}), ...(f.account ? { fa: f.account } : {}), ...(f.from ? { ff: f.from } : {}), ...(f.to ? { ft: f.to } : {}) } : {};
   const after = opts.after ?? null;
+  if (opts.countOnly) {
+    const { n: total } = sqlite
+      .prepare(`SELECT COUNT(*) AS n ${from} AND NOT (${partnerInFeed} AND ${partnerFirst}) ${filterSql}`)
+      .get({ viewer: userId, ...feedIn.params, ...cpIn.params, ...filterParams }) as { n: number };
+    return { rows: [], next: null, total };
+  }
+  const params = { ...filterParams, ...(only?.params ?? {}), ...(after ? { ad: after.date, aa: after.added, as: after.sequence, ai: after.id } : {}), ...(search ? { q: search } : {}), ...(amountSearch ? { qa: amountSearch } : {}) };
+  const which = `${only ? `AND (t.id IN (${only.sql}) OR t.transfer_partner_id IN (${only.sql}))` : ''}
+         ${after ? `AND (t.date < @ad OR (t.date = @ad AND (${addedSql('t')}, t.sequence, t.id) < (@aa, @as, @ai)))` : ''}
+         ${searchSql}
+         ${filterSql}`;
+  // The earliest day this page can reach, by date alone (a transfer may be there twice), so a long
+  // history isn't put in order down to the row for one page of it.
+  const floor = sqlite
+    .prepare(`SELECT t.date AS date ${from} ${which} ORDER BY t.date DESC LIMIT 1 OFFSET @skip`)
+    .get({ viewer: userId, ...feedIn.params, ...cpIn.params, ...params, skip: 2 * (n + 1) }) as { date: string } | undefined;
   // One row more than asked says whether another page follows.
   const feed = select(
-    `${only ? `AND (t.id IN (${only.sql}) OR t.transfer_partner_id IN (${only.sql}))` : ''}
-         AND NOT (${partnerInFeed} AND (pt.date, pt.sequence, pt.id) > (t.date, t.sequence, t.id))
-         ${after ? 'AND (t.date, t.sequence, t.id) < (@ad, @as, @ai)' : ''}
-         ${searchSql}`,
+    `${which}
+         AND NOT (${partnerInFeed} AND ${partnerFirst})
+         ${floor ? 'AND t.date >= @floor' : ''}`,
     n + 1,
-    { ...(only?.params ?? {}), ...(after ? { ad: after.date, as: after.sequence, ai: after.id } : {}), ...(search ? { q: search } : {}), ...(amountSearch ? { qa: amountSearch } : {}) },
+    { ...params, ...(floor ? { floor: floor.date } : {}) },
   );
   const more = feed.length > n;
   if (more) feed.length = n;
@@ -1057,7 +1088,7 @@ export async function activityPage(
     }
   }
   const last = feed[feed.length - 1];
-  return { rows: out, next: more && last ? { date: last.date, sequence: last.sequence, id: last.id } : null };
+  return { rows: out, next: more && last ? { date: last.date, added: last.added, sequence: last.sequence, id: last.id } : null };
 }
 
 // ── S2: per-holding value / cost basis / return ──────────────────────────────

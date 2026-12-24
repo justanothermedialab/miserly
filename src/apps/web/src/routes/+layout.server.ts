@@ -7,6 +7,7 @@
  */
 import type { LayoutServerLoad } from './$types';
 import { getDb } from '$lib/server/db/instance';
+import { sharesFor } from '$lib/server/visibility';
 import { transferTargetsFor } from '$lib/server/inline-transfer';
 import { listCategoryTree } from '$lib/server/categories';
 import { capturePayees, inboxCount, rememberedTransferCategories } from '$lib/server/transactions';
@@ -16,6 +17,7 @@ import { dashboardSummary, netWorthHistory, accountSummary } from '$lib/server/d
 import { MODULE_PROFILES, sectionLabel } from '$lib/modules';
 import { eq } from 'drizzle-orm';
 import * as schema from '$lib/server/db/schema';
+import { PHONE_COOKIE } from '$lib/phone-context.svelte';
 import { COLS_COOKIE, parseColsCookie } from '$lib/register/columns.svelte';
 
 /** The sidebar sections opened this launch, dot-separated (a session cookie, Sidebar.svelte).
@@ -72,6 +74,7 @@ export const load: LayoutServerLoad = async ({ locals, request, cookies, depends
 	// amended, R1): every page's formatter takes its symbol from the base.
 	const base = baseCurrency(getDb().db);
 	const yearStart = yearStartMonth(getDb().db);
+	const phone = cookies.get(PHONE_COOKIE) === '1';
 	if (!user)
 		return {
 			user: null,
@@ -82,6 +85,7 @@ export const load: LayoutServerLoad = async ({ locals, request, cookies, depends
 			baseCurrency: base,
 			yearStart,
 			nav: null,
+			phone,
 			passwordResetAt: null as string | null,
 			colWidths: {} as Record<string, Record<string, number>>
 		};
@@ -105,6 +109,8 @@ export const load: LayoutServerLoad = async ({ locals, request, cookies, depends
 		buildNav(db, user.id, cookies.get(NAV_OPEN_COOKIE))
 	]);
 
+	const shares = await sharesFor(db.db, user.id, accounts.map((a) => a.id));
+
 	return {
 		user: { ...user, displayName: me?.displayName ?? user.username },
 		// Column widths the person set by dragging a heading's edge (columns.svelte.ts).
@@ -115,6 +121,7 @@ export const load: LayoutServerLoad = async ({ locals, request, cookies, depends
 		baseCurrency: base,
 		yearStart,
 		nav,
+		phone,
 		// S4 (H3 RD9): the day the admin reset this password, until the person dismisses it.
 		passwordResetAt: passwordResetNotice(db.db, user.id),
 		quickAdd: {
@@ -124,11 +131,15 @@ export const load: LayoutServerLoad = async ({ locals, request, cookies, depends
 				label: a.label,
 				listLabel: a.listLabel,
 				type: a.type,
-				currency: a.currency
+				currency: a.currency,
+				shared: shares.isShared(a.id),
+				// Null too for a member who joined later: the opening is from before them.
+				openingDate: a.account.openingDate
 			})),
 			categoryGroups: groups.map((g) => ({
 				id: g.id,
 				name: g.name,
+				kind: g.kind,
 				categories: g.categories.map((c) => ({ id: c.id, name: c.name }))
 			})),
 			payees,

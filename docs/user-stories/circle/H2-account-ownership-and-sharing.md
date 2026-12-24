@@ -232,6 +232,11 @@ sharing inside one Circle is closer to a shared-drive permission model than to a
    (what that member saw), so no backfill. The Share flyout says "Shared from today. Earlier dates
    stay yours." Why: partnership accounting and Splitwise apply a new share from its date; RD8
    already said "adding or removing a holder is a dated change too".
+   **A split can't start before the member joined** (2026-12-23): a From date ("Starts on" on a
+   phone) on which someone given a part didn't hold the account is refused, under the date, with the day
+   they joined ("Bob joined on 1 Dec 2026. Choose that date or later."). It
+   was saved and did nothing for them, as nobody has a part of days they didn't hold. Someone given 0% doesn't
+   count, so with a third person added later the earlier two's split can still be corrected on its own dates.
 9. **A holder sees an account for the dates they held it** (2026-11-09, after a review of the
    app). ~~Added member =
    full access to the whole account; removed = loses all of it.~~ A member holds a shared account for

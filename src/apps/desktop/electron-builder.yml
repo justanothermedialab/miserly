@@ -30,17 +30,22 @@ files:
 # recurrence of the dropped-preload defect above.
 afterPack: scripts/afterPack.cjs
 
-# The self-contained server tree (build/ + Electron-ABI node_modules) assembled
+# The self-contained server tree (build/ + node_modules) assembled
 # by scripts/prepare-server.mjs. Copied verbatim into resources/server; main.cjs
-# resolves it via process.resourcesPath.
+# resolves it via process.resourcesPath. electron-builder 26 leaves out a node_modules at the top of
+# a `from` folder without a word, so the server's own is named; afterPack.cjs checks it arrived.
 extraResources:
   - from: server
     to: server
     filter:
       - '**/*'
+  - from: server/node_modules
+    to: server/node_modules
+    filter:
+      - '**/*'
 
-# prepare-server.mjs already rebuilt the native module for the Electron ABI;
-# don't let electron-builder try to rebuild the (non-native) desktop deps.
+# Nothing native needs an Electron rebuild (both packages are N-API), so electron-builder
+# mustn't try one.
 npmRebuild: false
 nodeGypRebuild: false
 

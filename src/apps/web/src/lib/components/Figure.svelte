@@ -19,4 +19,11 @@
 		line-height: 0;
 		letter-spacing: 0.01em;
 	}
+	/* The phone's set: 20 px beside 36. */
+	@media (width < 600px), (height < 500px) and (pointer: coarse) {
+		.paise {
+			font-size: 0.556em;
+			vertical-align: 0.6em;
+		}
+	}
 </style>

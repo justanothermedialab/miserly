@@ -11,6 +11,22 @@
 -->
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
+	import ColourIcon from '$lib/components/ColourIcon.svelte';
+	import PhoneTxList from '$lib/components/phone/PhoneTxList.svelte';
+	import { feedRow, otherSide, rowActOf } from '$lib/phone-rows';
+	import { usePhone } from '$lib/phone-context.svelte';
+	import { noPayeeName } from '$lib/row-name';
+	import { editNotice } from '$lib/edit-notice.svelte';
+	import { undoWords } from '$lib/undo-words';
+	import { onPageAct } from '$lib/phone-page';
+	import { phoneSelect } from '$lib/phone-select.svelte';
+	import { filterChips, filterOn, filterQuery, narrows, sortRows, type TxFilter } from '$lib/tx-filter';
+	import PhoneBulk from '$lib/components/phone/PhoneBulk.svelte';
+	import PhoneChip from '$lib/components/phone/PhoneChip.svelte';
+	import PhoneEmpty from '$lib/components/phone/PhoneEmpty.svelte';
+	import PhoneTxFilter from '$lib/components/phone/PhoneTxFilter.svelte';
+	import { historySettled } from '$lib/phone-history.svelte';
 	import { deserialize, enhance } from '$app/forms';
 	import { tick, untrack } from 'svelte';
 	import { PageHeader, TableFrame } from '$lib/components/layout';
@@ -20,7 +36,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import * as Select from '$lib/components/ui/select';
-	import { ArrowDown, ArrowLeftRight, ArrowUp, Copy, Download, Plus, Square, SquareCheck, Tag, Trash2, X } from '@lucide/svelte';
+	import { ArrowDown, ArrowLeftRight, ArrowUp, ChevronRight, Copy, Download, ListFilter, Plus, Square, SquareCheck, Tag, Trash2, X } from '@lucide/svelte';
 	import StatusBar from '$lib/components/StatusBar.svelte';
 	import Tooltip from '$lib/components/Tooltip.svelte';
 	import DateField from '$lib/components/DateField.svelte';
@@ -32,9 +48,9 @@
 	import { CellEditor, FIELDS, RowSort, RowWindow, refreshNav, runAction, menuContentCls, menuItemCls, sortBtnCls, type CellField, type SortKey } from '$lib/register/grid.svelte';
 	import { ColumnWidths } from '$lib/register/columns.svelte';
 	import { ContextMenu } from 'bits-ui';
-	import { downloadCsv, rupees } from '$lib/register/csv';
+	import { downloadCsv, exportName, rupees } from '$lib/register/csv';
 	import { formatDateShort } from '$lib/dates';
-	import { flowToneClass } from '$lib/format';
+	import { flowToneClass, toneClass } from '$lib/format';
 	import { useMoney } from '$lib/format-context';
 	import { MODULE_PROFILES, sectionLabel } from '$lib/modules';
 	import { transferOptions, transferTargetOf } from '$lib/transfer-targets';
@@ -42,6 +58,7 @@
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const m = useMoney();
+	const phone = usePhone();
 	type Row = PageData['rows'][number];
 	// Payees, accounts and categories: the layout's (Quick add's) lists, current after each save.
 	const qa = $derived(data.quickAdd!);
@@ -49,11 +66,18 @@
 	// `rows/+server.ts` with the same search.
 	const list = new PagedList<Row>(
 		() => ({ rows: data.rows, next: data.next }),
-		(after, limit) => `/transactions/rows?${new URLSearchParams({ after, limit: String(limit), ...(data.q ? { q: data.q } : {}) })}`,
+		(after, limit) => `/transactions/rows?${new URLSearchParams({ after, limit: String(limit), ...(data.q ? { q: data.q } : {}) })}${narrows(data.filter) ? `&${filterQuery(data.filter)}` : ''}`,
 		newestFirst,
-		() => data.q
+		() => `${data.q} ${filterQuery(data.filter)}`
 	);
-	const listRows: Row[] = $derived(list.rows);
+	// ACTUAL-PARITY #15: a header click sorts.
+	const sort = new RowSort();
+	// Newest first is the order the rows load in; any other needs them all, through a reload too.
+	const plainOrder = $derived(phone.current ? data.filter.sort === 'newest' : sort.plain);
+	const listRows: Row[] = $derived(plainOrder ? list.rows : list.steady);
+	/** The rows are here for the order asked for; until then they stay as they were. */
+	const sorted = $derived(plainOrder || list.settled);
+	$effect(() => sort.keep(sorted));
 	// A save answers with its rows in this list's shape (`view=all`); the list is patched
 	// here and only the sidebar reloads (`app:nav`), never these thousands of rows. A reload or a new
 	// search drops the patch (it's for that `data.rows`).
@@ -141,10 +165,12 @@
 		reveal: (id) => win.reveal(id),
 		locked: (r) => hiddenHalf(r),
 		post: { view: 'all' },
-		onSaved: patchFromSave
+		onSaved: patchFromSave,
+		onUndo: (r, u) => {
+			const w = undoWords(u, r.entryType === 'valuationMark' ? r.accountName : r.entryType === 'transfer' ? otherSide(r) : (r.payeeName ?? ''), m, r.currency);
+			editNotice.show(w.said, w.done, () => ed.undo(r.accountId, u.token));
+		}
 	});
-	// ACTUAL-PARITY #15: a header click sorts.
-	const sort = new RowSort();
 	/** A transfer's other account's name (null when this viewer can't see it, P0). */
 	const otherName = (r: Row): string | null => (r.amountPaise < 0 ? r.transferToName : r.transferFromName);
 	/** A cell's payee list: "Transfer → X" for the viewer's other accounts in the row's currency, then
@@ -153,13 +179,6 @@
 		...payeeNames,
 		...transferOptions(qa.accounts.filter((a) => a.id !== r.accountId && a.currency === r.currency))
 	];
-	/** A transfer's other side: the account, or (hidden from this viewer, P0) the person who moved it. */
-	const otherSide = (r: Row): string => {
-		// Direction from the leg's sign (comparing names flipped it for two accounts of one name).
-		const outflow = r.amountPaise < 0;
-		const name = outflow ? r.transferToName : r.transferFromName;
-		return `${outflow ? 'To' : 'From'} ${name ?? r.enteredByName ?? 'another account'}`;
-	};
 	const sortText = (r: Row, key: SortKey): string =>
 		key === 'account'
 			? r.accountName
@@ -168,10 +187,10 @@
 				: key === 'category'
 					? r.entryType === 'transfer' ? (r.categoryName ?? 'Transfer') : (r.categoryName ?? '')
 					: (r.notes ?? '');
-	const rows: Row[] = $derived(sort.apply(ed.apply(listRows), sortText));
+	const rows: Row[] = $derived(sort.apply(ed.apply(listRows), sortText, sorted));
 	// A sort by another column, or oldest first, needs every row: the rest load first.
 	$effect(() => {
-		if ((sort.key !== 'date' || sort.asc) && list.next !== null) untrack(() => void list.all());
+		if (!plainOrder && list.next !== null) untrack(() => void list.all());
 	});
 
 	// Column widths (columns.svelte.ts): Account, Category, Notes and the amounts fit their longest
@@ -254,7 +273,7 @@
 		await tick();
 		const d = new Date();
 		const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-		downloadCsv(`All transactions ${stamp}.csv`, [
+		downloadCsv(exportName('All transactions', stamp, data.q !== '' || narrows(data.filter)), [
 			['Date', 'Account', 'Payee', 'Category', 'Notes', 'Withdrawal', 'Deposit', 'Currency'],
 			...rows.map((r) => [
 				r.date,
@@ -395,12 +414,37 @@
 		}
 	}
 	const errCls = 'text-caption font-normal text-neg';
+
+	// ── the phone: Filter, selecting, Export ──────────────────────────────────────
+	let filtering = $state(false);
+	onPageAct({ filter: () => (filtering = true), export: () => void exportCsv(), select: () => phoneSelect.start() });
+	const phoneRows = $derived(phone.current && sorted ? sortRows(listRows, data.filter.sort, data.weights).map((r) => feedRow(m, r)) : []);
+	const chips = $derived(filterChips(data.filter, { category: catName, account: (id) => qa.accounts.find((a) => a.id === id)?.label ?? 'An account' }));
+	async function applyFilter(f: TxFilter) {
+		await historySettled();
+		const q = filterQuery(f);
+		// The first filter is a step the phone's Back undoes; changing it is the same step.
+		await goto(`/transactions${q.size > 0 ? `?${q}` : ''}`, { replaceState: filterOn(data.filter) || data.q !== '' });
+	}
+	const countRows = async (f: TxFilter) => {
+		const res = await fetch(`/transactions/rows?count=1&${filterQuery(f)}`);
+		return res.ok ? ((await res.json()) as { count: number }).count : null;
+	};
 </script>
 
 <PageHeader title="All transactions" />
 
+{#if page.data.inboxCount > 0 && !phoneSelect.on && !filterOn(data.filter)}
+	<!-- To categorize is the phone's first row here; the window has it in the sidebar. -->
+	<a href="/inbox" class="-mx-4 -mt-4 hidden min-h-14 items-center gap-3 border-b border-divider px-4 text-touch active:bg-control-hover phone:flex">
+		<ColourIcon name="inbox" size={24} /><span class="flex-1">To categorize</span><span class="num text-body text-text-muted">{m.count(page.data.inboxCount)}</span><ChevronRight size={16} class="text-text-muted" aria-hidden="true" />
+	</a>
+{:else}
+	<div class="-mt-4 hidden phone:block"></div>
+{/if}
+
 <!-- One toolbar row: search, the count, New transaction; with rows selected, their commands. -->
-<div class="mb-2 flex min-h-8 flex-wrap items-center gap-control">
+<div class="mb-2 flex min-h-8 flex-wrap items-center gap-control phone:hidden">
 	{#if selected.size > 0}
 		<span class="text-body">{selected.size} selected</span>
 		<form method="POST" action="?/bulkTx" use:enhance={() => async ({ update }) => { await update(); selected = new Set(); }} class="flex items-center gap-2">
@@ -441,7 +485,7 @@
 		<Button variant="ghost" onclick={exportCsv}><Download aria-hidden="true" /> Export</Button>
 	{/if}
 	<span class="text-caption text-text-muted">
-		{m.count(listRows.length)}{list.next !== null ? '+' : ''} {listRows.length === 1 ? 'transaction' : 'transactions'}
+		{#if sorted}{m.count(listRows.length)}{list.next !== null ? '+' : ''} {listRows.length === 1 ? 'transaction' : 'transactions'}{:else}Sorting…{/if}
 	</span>
 	{#if selected.size === 0 && qa.accounts.length > 0}
 		<Button variant="outline" bind:ref={newBtn} onclick={openEntry} disabled={adding}><Plus aria-hidden="true" /> New transaction</Button>
@@ -466,7 +510,22 @@
 	{:else if form.op === 'delete' && form.skippedHidden}
 		<StatusBar intent="warning" trigger={form} class="mb-2">Nothing deleted.{#if form.skippedHidden}{' '}{form.skippedHidden} {form.skippedHidden === 1 ? 'transfer was' : 'transfers were'} left: the other half is in an account you can't see.{/if}</StatusBar>
 	{:else if form.op !== 'delete'}
-		<StatusBar intent={form.affected === 0 ? 'warning' : 'success'} trigger={form} class="mb-2">
+		{@const previous = form.previous}
+		{@const setTo = form.setTo}
+		{#snippet undoCategory()}
+			<form method="POST" action="?/restoreCategoriesTx" use:enhance>
+				<input type="hidden" name="setTo" value={setTo ?? ''} />
+				{#each previous as p (p.id)}<input type="hidden" name="ids" value={p.id} /><input type="hidden" name="was" value={p.categoryId ?? ''} />{/each}
+				<Button type="submit" data-undo variant="ghost" size="xs" class="text-brand-ink">Undo</Button>
+			</form>
+		{/snippet}
+		<StatusBar
+			intent={form.affected === 0 ? 'warning' : 'success'}
+			trigger={form}
+			autoDismiss={previous.length === 0}
+			action={previous.length > 0 ? undoCategory : undefined}
+			class="mb-2"
+		>
 			Updated {m.count(form.affected)} {form.affected === 1 ? 'transaction' : 'transactions'}{#if form.skippedTransfers}; {form.skippedTransfers} {form.skippedTransfers === 1 ? 'transfer takes' : 'transfers take'} no category{/if}.
 		</StatusBar>
 	{/if}
@@ -475,6 +534,46 @@
 	<StatusBar trigger={form} class="mb-2">Restored {m.count(form.restoredCount)} {form.restoredCount === 1 ? 'transaction' : 'transactions'}.</StatusBar>
 {/if}
 
+{#if phone.current}
+	{#if chips.length > 0}
+		<div class="flex flex-wrap gap-2 pt-3 pb-1">
+			{#each chips as c, i (i)}<PhoneChip label={c} onclick={() => (filtering = true)} />{/each}
+			<button type="button" class="h-11 rounded-control px-3 text-body font-semibold active:bg-control-hover" onclick={() => void goto('/transactions', { replaceState: true })}>Clear</button>
+		</div>
+	{/if}
+	{#if listRows.length === 0 && filterOn(data.filter)}
+		<PhoneEmpty glyph={ListFilter} title="No transactions match" text="Change the filter, or clear it to see everything." quiet under action={{ label: 'Change the filter', run: () => (filtering = true) }} />
+	{:else if listRows.length === 0 && !data.q}
+		<PhoneEmpty icon="transactions" title="No transactions yet" text="Add what you spend as you spend it." action={{ label: 'Add transaction', run: () => window.dispatchEvent(new CustomEvent('miserly:quickadd')) }} />
+	{:else if !sorted}
+		<p class="py-3 text-body text-text-muted" role="status">Sorting…</p>
+	{:else}
+		<PhoneTxList
+			selects
+			partial={narrows(data.filter)}
+			flat={data.filter.sort === 'largest'}
+			rows={phoneRows}
+			todayIso={data.todayIso}
+			more={list.next !== null}
+			failed={list.failed}
+			onmore={() => void list.more()}
+			filter={data.q ? { label: `“${data.q}”`, clear: () => void goto('/transactions') } : undefined}
+		/>
+		<PhoneBulk
+			ids={phoneRows.map((r) => r.id)}
+			every={async () => {
+				await list.all();
+				return listRows.map((r) => r.id);
+			}}
+			categoryGroups={qa.categoryGroups}
+			row={(id) => {
+				const r = phoneRows.find((x) => x.id === id);
+				return r?.swipe?.duplicate ? rowActOf(r) : null;
+			}}
+		/>
+	{/if}
+	<PhoneTxFilter bind:open={filtering} value={data.filter} todayIso={data.todayIso} payees={qa.payees} categoryGroups={qa.categoryGroups} accounts={qa.accounts} count={countRows} onapply={(f) => void applyFilter(f)} />
+{:else}
 <TableFrame isEmpty={listRows.length === 0 && !adding}>
 	{#snippet empty()}
 		{#if data.q}
@@ -488,7 +587,7 @@
 		{/if}
 	{/snippet}
 	<!-- Fixed columns, so the drawn window never changes their widths as it moves. -->
-	<table class="data-table dense table-fixed" bind:this={tableEl}>
+	<table class="data-table dense table-fixed" style="min-width:{cols.floor}px" bind:this={tableEl}>
 		<colgroup>
 			{#each ['check', 'date', 'account', 'payee', 'category', 'notes', 'outflow', 'inflow'] as id (id)}<col style={cols.style(id)} />{/each}
 		</colgroup>
@@ -573,6 +672,7 @@
 {#if list.failed}
 	<p class="mt-content text-body text-text-muted">The rest of the list didn't load. Reload the page to try again.</p>
 {/if}
+{/if}
 
 {#snippet row(r: Row)}
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -608,11 +708,13 @@
 			{/if}
 		</td>
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-		<td class="truncate" onclick={(e) => ed.click(e, r, r.entryType === 'valuationMark' ? 'target' : 'payee')}>
+		<!-- A value update has no category, so its text runs on into that empty cell: the amount was cut
+			     off at 1232. The z keeps it above that cell's hover ground. -->
+		<td class={r.entryType === 'valuationMark' ? 'whitespace-nowrap' : 'truncate'} onclick={(e) => ed.click(e, r, r.entryType === 'valuationMark' ? 'target' : 'payee')}>
 			<!-- The payee takes the free space and truncates; the stamp keeps its width and an 8 px gap
 			     (a floated stamp let the full-width payee button run under it). -->
 			<div class="flex min-w-0 items-center gap-2">
-			<div class="min-w-0 flex-1 truncate">
+			<div class="min-w-0 flex-1 {r.entryType === 'valuationMark' ? '' : 'truncate'}">
 			{#if r.entryType === 'valuationMark'}
 				{#if ed.editing(r, 'target')}
 					<span class="inline-flex items-center gap-2">Value update to
@@ -620,7 +722,7 @@
 							onblur={() => ed.commit(r, 'target', ed.draft)} onkeydown={(e) => ed.keydown(e, r, 'target')}
 							class="{cellInputCls} num w-36 text-right" /></span>
 				{:else}
-					<button type="button" class="{cellViewCls} block max-w-full truncate font-normal" onclick={() => ed.open(r, 'target')}>Value update to {m.money(Math.abs(r.markTargetPaise ?? 0), { currency: r.currency })}</button>
+					<button type="button" class="{cellViewCls} relative z-1 block w-max max-w-[190%] truncate font-normal" onclick={() => ed.open(r, 'target')}>Value update to {m.money(Math.abs(r.markTargetPaise ?? 0), { currency: r.currency })}</button>
 				{/if}
 			{:else if r.entryType === 'transfer' && !ed.editing(r, 'payee')}
 				<!-- The ⇆ icon goes to the other account at this transfer (Actual); the name edits. -->
@@ -644,7 +746,7 @@
 					onblur={() => ed.editing(r, 'payee') && ed.commit(r, 'payee', ed.draft)} onkeydown={(e) => ed.keydown(e, r, 'payee')}
 					class="w-full" />
 			{:else}
-				<button type="button" class="{cellViewCls} max-w-full truncate font-normal" onclick={() => ed.open(r, 'payee')}>{r.payeeName ?? 'No payee'}</button>
+				<button type="button" class="{cellViewCls} max-w-full truncate font-normal" onclick={() => ed.open(r, 'payee')}>{r.payeeName ?? noPayeeName(r)}</button>
 			{/if}
 			</div>
 			{#if r.isSharedAccount && r.enteredByName && !ed.editing(r, 'payee') && !ed.editing(r, 'target')}<span class="flex-none text-body text-text-muted">by {r.enteredByName}</span>{/if}

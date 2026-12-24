@@ -40,17 +40,20 @@
 	import { keepValues } from '$lib/forms';
 	import { tick } from 'svelte';
 	import { onMount } from 'svelte';
-	import { Check, Copy, FolderOpen } from '@lucide/svelte';
+	import { Check, CircleAlert, Copy, FolderOpen } from '@lucide/svelte';
 	import { applyTheme, applyAccent, accentBridge } from '$lib/theme';
 	import { accentTokens } from '$lib/accent';
 	import type { Accent } from '$lib/prefs';
 	import { usePrefsController } from '$lib/format-context';
+	import PhoneSettings from '$lib/components/phone/PhoneSettings.svelte';
+	import { usePhone } from '$lib/phone-context.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
 	// SET1 instant apply: the layout's live-prefs controller, driven below
 	// once the display `$state` is declared.
 	const prefsCtrl = usePrefsController();
+	const phone = usePhone();
 
 	let editing = $state<string | null>(data.deepLinkCurrency);
 
@@ -70,7 +73,7 @@
 	// Ink, Gold, the person's own Windows colour (desktop only: a browser can't read it), a saturated
 	// Teal and Lime. Swatches show the fill each paints buttons with.
 	let windowsFill = $state<string | null>(null);
-	// The data file, desktop only (the shell's bridge names it; hosted has no bridge and no card).
+	// The data file, desktop only (the shell's bridge names it; hosted has no bridge and no row for it).
 	type DataBridge = { dataFile?: () => string; openDataFolder?: () => void };
 	const dataBridge = () => (window as unknown as { miserlyDesktop?: DataBridge }).miserlyDesktop;
 	let dataFile = $state('');
@@ -90,9 +93,10 @@
 		dataFile = dataBridge()?.dataFile?.() ?? '';
 	});
 	const ACCENT_CHOICES = $derived<{ value: Accent; label: string; light: string; dark: string }[]>([
+		...(windowsFill ? [{ value: 'windows' as const, label: 'Windows accent', light: windowsFill, dark: windowsFill }] : []),
 		{ value: 'ink', label: 'Ink', light: '#1f1f1f', dark: '#f0f0f0' },
 		{ value: 'gold', label: 'Gold', light: '#966e00', dark: '#966e00' },
-		...(windowsFill ? [{ value: 'windows' as const, label: 'Windows accent', light: windowsFill, dark: windowsFill }] : []),
+		{ value: 'blue', label: 'Blue', light: '#0078d4', dark: '#0078d4' },
 		{ value: 'teal', label: 'Teal', light: '#038387', dark: '#038387' },
 		{ value: 'lime', label: 'Lime', light: '#bdee63', dark: '#bdee63' }
 	]);
@@ -163,6 +167,9 @@
 	const rowCls = 'flex min-h-12 flex-wrap items-center justify-between gap-x-section gap-y-2 border-t border-divider py-2 first:border-t-0';
 </script>
 
+{#if phone.current}
+	<PhoneSettings {data} />
+{:else}
 <PageHeader title="Settings" />
 
 <Card.Root class="mb-3">
@@ -259,7 +266,7 @@
 			<label class="{rowCls} cursor-pointer">
 				<span class="min-w-0">
 					<span class="block text-body">Short amounts ({shortExample}) in totals</span>
-					<span class="block text-caption text-text-muted">In the sidebar, headlines and charts; tables keep the full amount</span>
+					<span class="block text-caption text-text-muted">In <span class="phone:hidden">the sidebar,{' '}</span>headlines and charts; tables keep the full amount</span>
 				</span>
 				<Switch bind:checked={compact} onCheckedChange={applyCompact} aria-label="Short amounts in totals" />
 			</label>
@@ -285,7 +292,7 @@
 			>
 				<div class="min-w-0">
 					<label for="circle-name" class="block text-body">Group name</label>
-					<div class="text-caption text-text-muted">Shown under your name in the sidebar; leave blank for none</div>
+					<div class="text-caption text-text-muted">Shown under your name in your own menu; leave blank for none</div>
 				</div>
 				<div class="flex flex-wrap items-center gap-control">
 					{#if form?.circleNameSaved}<StatusBar trigger={form}>Group name saved.</StatusBar>{/if}
@@ -509,15 +516,15 @@
 <!-- Import (F4): Actual Budget's export, its preview, and Undo import. -->
 <ImportCard imports={data.imports} {rowCls} undoError={form && 'undoError' in form ? (form.undoError as string) : null} />
 
-<!-- Your data ("Path should actually go to settings"): where everything
-     typed lives, the file a backup copies. Last, as Actual keeps its Backups and Budget file rows. -->
-{#if dataFile}
-	<Card.Root class="mt-3">
-		<Card.Header class="flex-row items-center justify-between">
-			<Card.Title class="text-body">Your data</Card.Title>
-			<span class="text-caption text-text-muted">On this computer</span>
-		</Card.Header>
-		<Card.Content>
+<!-- Your data ("Path should actually go to settings"): where everything typed lives, and the daily
+     backups of it. Last, as Actual keeps its Backups and Budget file rows. A browser isn't told the path. -->
+<Card.Root class="mt-3">
+	<Card.Header class="flex-row items-center justify-between">
+		<Card.Title class="text-body">Your data</Card.Title>
+		{#if dataFile}<span class="text-caption text-text-muted">On this computer</span>{/if}
+	</Card.Header>
+	<Card.Content>
+		{#if dataFile}
 			<div class={rowCls}>
 				<div class="min-w-0">
 					<div class="text-body">Data file</div>
@@ -533,6 +540,17 @@
 				</div>
 				<span class="sr-only" aria-live="polite">{pathCopied ? 'Path copied' : ''}</span>
 			</div>
-		</Card.Content>
-	</Card.Root>
+		{/if}
+		<div class={rowCls}>
+			<div class="min-w-0">
+				<div class="text-body">Backups</div>
+				<div class="text-caption text-text-muted">Miserly makes one a day and keeps the last 10. They're in the backups folder, next to your data file.</div>
+				{#if data.backup.failed}
+					<div class="flex items-start gap-1.5 text-caption text-neg"><CircleAlert size={14} class="mt-px flex-none" aria-hidden="true" />{data.backup.failed}</div>
+				{/if}
+			</div>
+			<div class="num text-body">Last backup: {data.backup.last ?? 'None yet'}</div>
+		</div>
+	</Card.Content>
+</Card.Root>
 {/if}

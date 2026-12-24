@@ -9,6 +9,8 @@
 	import { PageHeader, TableFrame } from '$lib/components/layout';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import { Plus } from '@lucide/svelte';
+	import PhoneAccounts from '$lib/components/phone/PhoneAccounts.svelte';
+	import { usePhone } from '$lib/phone-context.svelte';
 	import { rowLink } from '$lib/row-link';
 	import { openAddAccount } from '$lib/add-account';
 	import { formatDate } from '$lib/dates';
@@ -21,6 +23,7 @@
 
 	let { data }: { data: PageData } = $props();
 	const m = useMoney();
+	const phone = usePhone();
 
 	// ── The list ────────────────────────────────────────────────────────────────
 	let showClosed = $state(false);
@@ -47,6 +50,10 @@
 
 <PageHeader title="All accounts" />
 
+{#if phone.current}
+	<PhoneAccounts {groups} closed={data.closed} left={data.left} base={data.baseCurrency} totals={data.nav} />
+{:else}
+
 <div class="mb-2 flex min-h-8 flex-wrap items-center gap-control">
 	<span class="text-caption text-text-muted">{count} {count === 1 ? 'account' : 'accounts'}</span>
 	{#if data.closed.length + data.left.length > 0}
@@ -63,11 +70,12 @@
 		<!-- No second Add account: the toolbar's is right above (one action per view). -->
 		<EmptyState icon="accounts" title="No accounts yet" text="Add a bank account, a card or an investment with Add account, above." />
 	{/snippet}
-	<table class="data-table" use:rowLink>
+	<table class="data-table min-w-127" use:rowLink>
 		<thead>
 			<!-- N1: Last 12 months and This month, as on the section pages. -->
-			<!-- The line column shows once an account has a line (two month ends). -->
-			<tr><th>Account</th>{#if showTrend}<th class="w-36">Last 12 months</th>{/if}<th class="num w-36">This month</th><th class="num w-60">Balance</th></tr>
+			<!-- The line column shows once an account has a line (two month ends). In a narrow window it gives its
+			     room to the name, which had none left; the column stays, empty, so the group rows still line up. -->
+			<tr><th>Account</th>{#if showTrend}<th class="w-36 slim:w-0 slim:p-0!"><span class="slim:hidden">Last 12 months</span></th>{/if}<th class="num w-36">This month</th><th class="num w-60">Balance</th></tr>
 		</thead>
 		<tbody>
 			{#each groups as g (g.type)}
@@ -84,7 +92,7 @@
 							{#if a.currency !== data.baseCurrency}<span class="ml-2 text-caption text-text-muted">{a.currency}</span>{/if}
 							{#if a.shareBp !== null}<span class="ml-2 text-text-muted">Your share {formatShare(a.shareBp)}</span>{/if}
 						</td>
-						{#if showTrend}<td>{#if a.trend}<Sparkline values={a.trend} />{/if}</td>{/if}
+						{#if showTrend}<td class="slim:p-0!"><span class="slim:hidden">{#if a.trend}<Sparkline values={a.trend} />{/if}</span></td>{/if}
 						<td class="num {a.changePaise ? toneClass(a.changePaise) : 'text-text-muted'}"
 							>{a.changePaise ? m.signedMoney(a.changePaise, { currency: a.currency }) : 'No change'}</td
 						>
@@ -117,3 +125,4 @@
 		</tbody>
 	</table>
 </TableFrame>
+{/if}

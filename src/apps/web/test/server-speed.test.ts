@@ -53,6 +53,7 @@ const dashboard = () =>
   (dashboardLoad as (e: never) => Promise<Record<string, unknown>>)({
     locals: { user: alice },
     url: new URL('http://localhost/'),
+    cookies: { get: () => undefined },
   } as never);
 
 beforeAll(async () => {
@@ -180,7 +181,7 @@ describe("the layout's cost doesn't grow with the history", () => {
 describe('one request sums the ledger once, and the figures are the same', () => {
   const sums = (sql: string[]) => sql.filter((s) => /GROUP BY b\.account_id/.test(s)).length;
   const dashboardAt = (range: string) => () =>
-    (dashboardLoad as (e: never) => Promise<Record<string, unknown>>)({ locals: { user: alice }, url: new URL(`http://localhost/?range=${range}`) } as never);
+    (dashboardLoad as (e: never) => Promise<Record<string, unknown>>)({ locals: { user: alice }, url: new URL(`http://localhost/?range=${range}`), cookies: { get: () => undefined } } as never);
 
   it("the layout and the dashboard's 1M chart: one grouped sum", async () => {
     const sql = await statementsOf(() => inLedgerScope(async () => {

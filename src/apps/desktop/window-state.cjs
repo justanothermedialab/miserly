@@ -1,7 +1,7 @@
 /**
  * window-state.cjs — remember the window's size, position and maximised state.
  *
- * Electron 33 has no built-in persistence (windowStatePersistence arrived in v45), so this
+ * Electron's own persistence (windowStatePersistence) is experimental and keeps no theme, so this
  * mirrors that API's rules: store the NORMAL (restored) bounds and the maximised flag
  * separately; on launch never restore out of reach (the saved rect must overlap a current
  * display's work area by a usable amount, else fall back to the default size centred on the
@@ -68,12 +68,28 @@ function restore(userData, { width, height, minWidth, minHeight }) {
  * Keep the file up to date for `win`. `opts.normal`: the restored bounds to keep while the window
  * was created maximised at the work area's size (it has no other normal bounds until the user
  * restores it once). `opts.dark()`, `opts.black()`: the app's theme to remember. Returns `save()` for changes
- * that aren't window events (the theme).
+ * that aren't window events (the theme), and `place(bounds)`, which puts the window there; nothing is
+ * saved before the first `place` (the window starts off screen).
+ *
+ * Electron 45 rounds a size up each time it's set and read back at 125 or 150 %, so saving what it
+ * reads made the window a pixel larger every launch. A side still where `place` left it is saved as asked.
  */
 function track(win, userData, opts = {}) {
   let normal = opts.normal ?? null;
+  let asked = null;
+  let got = null;
+  const place = (bounds) => {
+    win.setBounds(bounds);
+    asked = bounds;
+    got = win.getNormalBounds();
+  };
+  const current = () => {
+    const b = win.getNormalBounds();
+    for (const side of ['x', 'y', 'width', 'height']) if (b[side] === got[side]) b[side] = asked[side];
+    return b;
+  };
   win.once('unmaximize', () => {
-    if (normal && !win.isDestroyed()) win.setBounds(normal);
+    if (normal && !win.isDestroyed()) place(normal);
     normal = null;
   });
   const file = path.join(userData, FILE);
@@ -81,10 +97,10 @@ function track(win, userData, opts = {}) {
   const write = () => {
     clearTimeout(timer);
     timer = null;
-    if (win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
+    if (!got || win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
     const dark = opts.dark ? opts.dark() : null;
     const state = {
-      bounds: normal ?? win.getNormalBounds(),
+      bounds: normal ?? current(),
       maximized: win.isMaximized(),
       ...(typeof dark === 'boolean' ? { dark } : {}),
       ...(opts.black && opts.black() ? { black: true } : {}),
@@ -103,7 +119,7 @@ function track(win, userData, opts = {}) {
   };
   for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) win.on(ev, soon);
   win.on('close', write);
-  return soon;
+  return { save: soon, place };
 }
 
 module.exports = { restore, track };

@@ -10,6 +10,8 @@
 	import { keepValues } from '$lib/forms';
 	import * as Select from '$lib/components/ui/select';
 	import { BASE_CURRENCY_CHOICES, DEFAULT_BASE_CURRENCY, defaultYearStartFor } from '$lib/currencies';
+	import PhoneSetup from '$lib/components/phone/PhoneSetup.svelte';
+	import { usePhone } from '$lib/phone-context.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -35,7 +37,7 @@
 		if (m.includes('year start')) return 'yearStart';
 		return null;
 	});
-
+	const phone = usePhone();
 </script>
 
 {#snippet usernameField()}
@@ -68,6 +70,9 @@
 	</div>
 {/snippet}
 
+{#if phone.current}
+<PhoneSetup needsCode={data.needsCode} message={form?.message} field={badField} />
+{:else}
 <div class="mx-auto max-w-245 px-6 py-10">
 	<div class="mb-5">
 		<div class="mb-4 flex items-center gap-3 text-body font-semibold tracking-[-0.01em]">
@@ -150,7 +155,7 @@
 									{#each BASE_CURRENCY_CHOICES as code (code)}<Select.Item value={code} label={code} />{/each}
 								</Select.Content>
 							</Select.Root>
-							<span id="base-currency-hint" class="text-caption text-text-muted">Net worth and reports add up in this. It can't be changed yet.</span>
+							<span id="base-currency-hint" class="text-caption text-text-muted">Net worth and reports add up in this. It can't be changed later.</span>
 						</div>
 						<div class="flex flex-col gap-1">
 							<Label for="yearStart">Year starts in</Label>
@@ -174,7 +179,7 @@
 									<Select.Item value="4" label="April" />
 								</Select.Content>
 							</Select.Root>
-							<span id="year-start-hint" class="text-caption text-text-muted">For the year in reports.</span>
+							<span id="year-start-hint" class="text-caption text-text-muted">For the year in reports. It can't be changed later.</span>
 						</div>
 					</div>
 
@@ -201,3 +206,4 @@
 		</Card.Root>
 	</div>
 </div>
+{/if}

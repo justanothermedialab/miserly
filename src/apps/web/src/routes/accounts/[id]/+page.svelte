@@ -26,11 +26,12 @@
 	import { rememberedTransferCategory, transferOptions, transferTargetOf } from '$lib/transfer-targets';
 	import AccountDetailsFields from '$lib/components/AccountDetailsFields.svelte';
 	import { applyAction, enhance } from '$app/forms';
+	import type { ActionResult } from '@sveltejs/kit';
 	import { withTail } from '$lib/register/patch';
 	import { PagedList, ledgerOrder } from '$lib/register/pages.svelte';
 	import { tick, untrack } from 'svelte';
 	import type { ActionData, PageData } from './$types';
-	import { formatPercent, formatRate, formatShare, toneClass, levelToneClass, balanceToneClass } from '$lib/format';
+	import { flowToneClass, formatPercent, formatRate, formatShare, toneClass, levelToneClass, balanceToneClass } from '$lib/format';
 	import { useMoney } from '$lib/format-context';
 	import * as Select from '$lib/components/ui/select';
 	import { Button } from '$lib/components/ui/button';
@@ -38,11 +39,19 @@
 	import { TEXT_LIMITS } from '$lib/text-limits';
 	import { Badge } from '$lib/components/ui/badge';
 	import ColourIcon from '$lib/components/ColourIcon.svelte';
-	import { ArrowDown, ArrowLeftRight, ArrowUp, Copy, Download, ListFilter, Lock, Plus, Square, SquareCheck, Tag, Trash2, TrendingUp, X } from '@lucide/svelte';
+	import { ArrowDown, ArrowLeftRight, ArrowUp, Copy, Download, Info, ListFilter, Lock, Plus, Square, SquareCheck, Tag, Trash2, TrendingUp, X } from '@lucide/svelte';
 	import { currencySymbol } from '$lib/currencies';
+	import EmptyState from '$lib/components/EmptyState.svelte';
 	import StatusBar from '$lib/components/StatusBar.svelte';
 	import { OVERDRAWN_MESSAGE, PASSED_ZERO_MESSAGE, updatedAgo } from '$lib/holding-notes';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import { closesFor, othersPart } from '$lib/close-shared';
+	import { beforeStartText, nothingYet } from '$lib/start-date';
+	import { noPayeeName } from '$lib/row-name';
+	import { editNotice, postUndo } from '$lib/edit-notice.svelte';
+	import { undoWords, type EditUndo } from '$lib/undo-words';
+	import { reopenedWords } from '$lib/reopen-words';
+	import { restOf, sharedNow, stopQuestion } from '$lib/share-words';
 	import DateField from '$lib/components/DateField.svelte';
 	import PayeeCombobox from '$lib/components/PayeeCombobox.svelte';
 	import PickCombobox, { type PickHow } from '$lib/components/PickCombobox.svelte';
@@ -51,14 +60,34 @@
 	import { CellEditor, FIELDS, RowSort, RowWindow, inflowStr, outflowStr, refreshNav, runAction, menuContentCls, menuItemCls, sortBtnCls, type CellField, type SortKey } from '$lib/register/grid.svelte';
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { ContextMenu, Popover } from 'bits-ui';
-	import { downloadCsv, rupees } from '$lib/register/csv';
+	import { downloadCsv, exportName, rupees } from '$lib/register/csv';
 	import * as Dialog from '$lib/components/ui/dialog';
-	import { afterNavigate } from '$app/navigation';
+	import PhoneTxList, { type PhoneTx } from '$lib/components/phone/PhoneTxList.svelte';
+	import { signedWhole, wholeMoney } from '$lib/phone';
+	import { usePhone } from '$lib/phone-context.svelte';
+	import { onPageAct } from '$lib/phone-page';
+	import { phoneSelect } from '$lib/phone-select.svelte';
+	import { NO_FILTER, filterChips, filterOn, keepFilters, keepView, matchesFilter as matchesTx, narrows, readView, savedFilters as readFilters, sortRows, type SavedFilter, type TxFilter } from '$lib/tx-filter';
+	import { rowActOf } from '$lib/phone-rows';
+	import { refreshInPlace } from '$lib/phone-refresh';
+	import { postAction } from '$lib/phone-edit.svelte';
+	import { phoneNotice } from '$lib/phone-notice.svelte';
+	import PhoneBulk from '$lib/components/phone/PhoneBulk.svelte';
+	import PhoneChip from '$lib/components/phone/PhoneChip.svelte';
+	import PhoneEmpty from '$lib/components/phone/PhoneEmpty.svelte';
+	import PhoneTxFilter from '$lib/components/phone/PhoneTxFilter.svelte';
+	import { phoneEdit } from '$lib/phone-edit.svelte';
+	import { reopenAccount } from '$lib/phone-account';
+	import PhoneEditAccount from '$lib/components/phone/PhoneEditAccount.svelte';
+	import PhoneShare from '$lib/components/phone/PhoneShare.svelte';
+	import { onMount } from 'svelte';
+	import { afterNavigate, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	// The newest page of rows comes with the page, older ones a page at a time as the register
 	// scrolls (`rows/+server.ts`); a search, a filter, a sort or Export loads the rest first.
+	const phone = usePhone();
 	type ViewRow = PageData['view']['rows'][number];
 	const list = new PagedList<ViewRow>(
 		() => ({ rows: data.view.rows, next: data.view.next }),
@@ -66,13 +95,22 @@
 		ledgerOrder,
 		() => data.view.account.id
 	);
+	// ACTUAL-PARITY #15: a header click sorts (Upcoming stays above To date).
+	const sort = new RowSort();
+	/** The phone's Filter; the window has its own fields. */
+	let pf = $state.raw<TxFilter>(NO_FILTER);
+	// Newest first is the order the rows load in; any other needs them all, through a reload too.
+	const plainOrder = $derived(phone.current ? pf.sort === 'newest' : sort.plain);
+	/** The rows are here for the order asked for; until then they stay as they were. */
+	const sorted = $derived(plainOrder || list.settled);
+	$effect(() => sort.keep(sorted));
 	// A save answers with this page's figures and its rows from the date it touched on
 	// (`savedAnswer`); the list is patched here and only the sidebar reloads (`app:nav`), never the
 	// whole list. A reload or another page's data drops the patch (it's for that `data.view`).
 	let patched = $state.raw<{ for: PageData['view']; page: Partial<PageData> } | null>(null);
 	const pd: PageData = $derived.by(() => {
 		const base = patched && patched.for === data.view ? ({ ...data, ...patched.page } as PageData) : data;
-		return { ...base, view: { ...base.view, rows: list.rows } } as PageData;
+		return { ...base, view: { ...base.view, rows: plainOrder ? list.rows : list.steady } } as PageData;
 	});
 	/** Patch the list from a save's answer; false when it has none (the page then reloads). */
 	function patchFromSave(d: Record<string, unknown> | undefined): boolean {
@@ -98,7 +136,7 @@
 		if (d.type === 'date') return formatDate(d.value);
 		if (d.type === 'number') {
 			const n = Number(d.value.replace(/[,\s₹$€£]/gu, ''));
-			return Number.isFinite(n) ? m.money(Math.round(n * 100), { currency: account.currency }) : d.value;
+			return Number.isFinite(n) ? total(Math.round(n * 100)) : d.value;
 		}
 		return d.percent && !d.value.endsWith('%') ? `${d.value}%` : d.value;
 	}
@@ -164,8 +202,20 @@
 		reveal: (id) => win.reveal(id),
 		blocked: () => editingId !== null,
 		locked: (r) => hiddenHalf(r) ?? (!canWrite ? LEFT_ROW : !isOpen ? CLOSED_ROW : undefined),
-		onSaved: patchFromSave
+		onSaved: patchFromSave,
+		onUndo: (r, u) => offerUndo(u, r)
 	});
+	/** A figure changed on this page, with its Undo (C4 RD10); without a row it is the account's value. */
+	function offerUndo(u: EditUndo, r?: Row) {
+		const id = account.id;
+		const w = undoWords(u, !r || r.kind === 'valuationMark' ? account.name : r.transferPartnerId ? transferLabel(r) : (r.payeeName ?? ''), m, account.currency);
+		editNotice.show(w.said, w.done, () => ed.undo(id, u.token));
+	}
+	/** The same after a form of this page's was saved; the last message there is closed by then. */
+	const undoFrom = (result: ActionResult, r?: Row) => {
+		const undo = result.type === 'success' ? (result.data?.undo as EditUndo | null | undefined) : null;
+		if (undo) offerUndo(undo, r);
+	};
 	// Server rows are ledger-ascending; the passbook shows newest first. A cell edit shows at once
 	// while it saves (the editor's overlay over the server row).
 	const rowsDesc: Row[] = $derived(ed.apply([...pd.view.rows].reverse()));
@@ -208,6 +258,7 @@
 		return m.money(paise, { ...opts, currency: account.currency });
 	}
 
+	const viewerId = $derived((page.data as { user?: { id: string } | null }).user?.id ?? '');
 	const chargeLabel = $derived(account.liability ? 'Charge' : 'Withdrawal');
 	const paymentLabel = $derived(account.liability ? 'Payment' : 'Deposit');
 
@@ -215,16 +266,35 @@
 	let markOpen = $state(false);
 	// The account's own settings at its top (Monarch's Edit, YNAB's Edit account).
 	let editOpen = $state(false);
+	let shareOpen = $state(false);
+	// A phone has its own sheets for both, opened from the dots in the bar (PhoneBar).
+	let [phoneEditing, phoneSharing, reopening] = $state([false, false, false]);
+	let filtering = $state(false);
+	onPageAct({ edit: () => (phoneEditing = true), share: () => (phoneSharing = true), filter: () => (filtering = true), export: () => void exportCsv(), select: () => phoneSelect.start() });
+	async function reopen() {
+		reopening = true;
+		const why = await reopenAccount(account.id, formatPaise);
+		reopening = false;
+		if (why !== null) phoneNotice.show(`Not reopened: ${why.charAt(0).toLowerCase()}${why.slice(1)}`);
+	}
+	const updateValue = () => {
+		phoneEdit.mark = { account: { id: account.id, name: account.name, currency: account.currency, liability: account.liability }, todayIso: pd.view.todayDate, nowPaise: pd.view.asOfTodayPaise };
+	};
 	// F1 RD15: the close dialog for an account with money left.
 	let closeOpen = $state(false);
 	let closeTo = $state('');
 	let closeAmount = $state('');
 	let closeBusy = $state(false);
+	/** Closing a shared account names the other people and their part of what is left (close-shared.ts). */
+	const closeOthers = $derived([othersPart(pd.holders, viewerId, pd.closeBalancePaise, formatPaise), closesFor(pd.holders, viewerId)].filter(Boolean).join(' '));
 	const closeTarget = $derived(pd.transferTargets.find((t) => t.id === closeTo));
 	// Header and toolbar flyout triggers are Standard buttons (the top bar's Add is the one
 	// accent, DECISIONS-S4 D6); Popover triggers can't take the Button component, so its classes.
+	/** A figure beside the balance: whole rupees on a phone (the set's rule for totals). */
+	const total = (paise: number): string => (phone.current ? wholeMoney(m, paise, account.currency) : formatPaise(paise));
+	const signedTotal = (paise: number): string => (phone.current ? signedWhole(m, paise, account.currency) : m.signedMoney(paise, { currency: account.currency }));
 	const standardBtn =
-		'inline-flex h-8 items-center gap-1.5 rounded-control border border-border-strong bg-surface px-3 text-body font-semibold hover:bg-surface-2 aria-expanded:bg-surface-2';
+		'inline-flex h-8 phone:h-11 items-center gap-1.5 rounded-control border border-border-strong bg-surface px-3 text-body font-semibold hover:bg-surface-2 aria-expanded:bg-surface-2';
 	// The mark form's default = the current value as a positive magnitude (a
 	// liability's value is stored negative; the user types the outstanding).
 	const valueDefault = $derived(
@@ -474,7 +544,14 @@
 			} else paise = Math.round(n * 100) * (f === 'outflow' ? -1 : 1);
 		}
 		if (paise === account.openingPaise && date === account.openingDate) return;
-		await runAction('?/setOpening', { opening: (paise / 100).toFixed(2), openingDate: date });
+		const [id, was, wasOn] = [account.id, account.openingPaise, account.openingDate];
+		const saved = await runAction('?/setOpening', { opening: (paise / 100).toFixed(2), openingDate: date });
+		if (saved.type !== 'success' || paise === was) return;
+		const w = undoWords({ token: '', kind: 'amount', was, now: paise, only: true }, 'The starting balance', m, account.currency);
+		editNotice.show(w.said, w.done, async () => {
+			if (account.id !== id || account.openingPaise !== paise) return 'It was changed again since';
+			return postUndo(`/accounts/${id}?/setOpening`, { opening: (was / 100).toFixed(2), openingDate: wasOn ?? date }, () => invalidateAll());
+		});
 	}
 	function openingKeydown(e: KeyboardEvent, f: 'date' | 'outflow' | 'inflow') {
 		if (e.key === 'Enter' || e.key === 'Tab') {
@@ -573,27 +650,48 @@
 		selectionFor = id;
 		untrack(() => {
 			selected = new Set();
-			clearFilters();
+			phoneSelect.stop();
+			takeView(id);
 		});
 	});
 
-	// ACTUAL-PARITY #15: a header click sorts (Upcoming stays above To date).
-	const sort = new RowSort();
+	// What this account was narrowed to and sorted by stays through Back, another page and a reload, as All
+	// transactions keeps its own. A link to one row (?tx=) opens the plain list: a filter could hide it.
+	let viewOf = $state<string | null>(null);
+	function takeView(id: string) {
+		const v = page.url.searchParams.has('tx') ? null : readView(viewerId, id, (c) => pd.categoryGroups.some((g) => g.categories.some((x) => x.id === c)));
+		clearFilters();
+		pf = v?.phone ?? NO_FILTER;
+		[sort.key, sort.asc] = ['date', false];
+		if (v) {
+			const f = v.window.filter;
+			[q, filterCategory, filterType, filterFrom, filterTo] = [v.window.q, f.category, f.type, f.from, f.to];
+			if (Object.hasOwn(SORTS, v.window.sort)) [sort.key, sort.asc] = [v.window.sort as SortKey, v.window.asc];
+		}
+		viewOf = id;
+	}
+	const SORTS: Record<SortKey, true> = { date: true, account: true, payee: true, category: true, notes: true, outflow: true, inflow: true };
+	onMount(() => takeView(account.id)); // After the page the server drew, which knows nothing of it.
+	$effect(() => {
+		const id = account.id;
+		const now = { phone: pf, window: { q, filter: { ...NO_FILTER, category: filterCategory, type: filterType, from: filterFrom, to: filterTo }, sort: sort.key, asc: sort.asc } };
+		if (untrack(() => viewOf) === id) keepView(viewerId, id, now);
+	});
 	const sortText = (r: Row, key: SortKey): string =>
 		key === 'payee'
 			? r.kind === 'valuationMark' ? 'Value update' : (r.payeeName ?? r.counterpartAccountName ?? '')
 			: key === 'category'
 				? r.transferPartnerId ? (r.categoryName ?? 'Transfer') : (r.categoryName ?? '')
 				: (r.notes ?? '');
-	const filteredFuture = $derived(sort.apply(futureRows.filter(matchesFilter), sortText));
-	const filteredCurrent = $derived(sort.apply(currentRows.filter(matchesFilter), sortText));
+	const filteredFuture = $derived(sort.apply(futureRows.filter(matchesFilter), sortText, sorted));
+	const filteredCurrent = $derived(sort.apply(currentRows.filter(matchesFilter), sortText, sorted));
 
 	const shownCount = $derived(filteredFuture.length + filteredCurrent.length);
 	// Every row held here, loaded or not (the server's count).
 	const totalCount = $derived(pd.view.total);
 	// A search, a filter or a sort other than newest first reads every row: the rest load first.
 	$effect(() => {
-		if ((filterActive || sort.key !== 'date' || sort.asc) && list.next !== null) untrack(() => void list.all());
+		if ((filterActive || filterOn(pf) || !sort.plain) && list.next !== null) untrack(() => void list.all());
 	});
 
 	// ── ACTUAL-PARITY #1: only the rows in view are rendered ($lib/register/grid's RowWindow);
@@ -616,8 +714,8 @@
 	async function exportCsv() {
 		await list.all();
 		await tick();
-		const shown = [...filteredFuture, ...filteredCurrent];
-		downloadCsv(`${account.name} ${pd.view.todayDate}.csv`, [
+		const shown = phone.current ? phoneShown : [...filteredFuture, ...filteredCurrent];
+		downloadCsv(exportName(account.name, pd.view.todayDate, phone.current ? narrows(pf) : filterActive), [
 			['Date', 'Payee', 'Category', 'Notes', chargeLabel, paymentLabel, 'Balance', 'Currency'],
 			...shown.map((r) => [
 				r.date,
@@ -681,31 +779,12 @@
 	);
 	let filterOpen = $state(false);
 
-	// ── Saved filters (localStorage) ────────────────────────────────────────────
-	interface SavedFilter {
-		name: string;
-		q: string;
-		category: string;
-		type: FilterType;
-		from: string;
-		to: string;
-	}
-	const SAVED_KEY = 'miserly:register-filters';
+	// ── Saved filters (kept in this browser, one list per member: tx-filter.ts) ──────────
 	let savedFilters = $state<SavedFilter[]>([]);
 	$effect(() => {
-		try {
-			savedFilters = JSON.parse(localStorage.getItem(SAVED_KEY) ?? '[]') as SavedFilter[];
-		} catch {
-			savedFilters = [];
-		}
+		savedFilters = readFilters(viewerId);
 	});
-	function persistSaved() {
-		try {
-			localStorage.setItem(SAVED_KEY, JSON.stringify(savedFilters));
-		} catch {
-			/* storage unavailable — non-fatal */
-		}
-	}
+	const persistSaved = () => keepFilters(viewerId, savedFilters);
 	function saveCurrentFilter() {
 		const name = prompt('Save this filter as:')?.trim();
 		if (!name) return;
@@ -848,9 +927,12 @@
 		const id = page.url.searchParams.get('tx');
 		if (!id) return;
 		void tick().then(async () => {
-			const tr = await win.reveal(id, 'center');
+			const tr = phone.current
+				? document.querySelector<HTMLElement>(`[data-phone-list] [data-txrow="${CSS.escape(id)}"]`)
+				: await win.reveal(id, 'center');
 			if (!tr) return;
-			tr.focus({ preventScroll: true });
+			if (phone.current) tr.scrollIntoView({ block: 'center' });
+			else tr.focus({ preventScroll: true });
 			landedId = id;
 			setTimeout(() => {
 				if (landedId === id) landedId = null;
@@ -906,6 +988,45 @@
 		(r.enteredByName ?? r.enteredByUsername
 			? `${r.amountPaise > 0 ? 'From' : 'To'} ${r.enteredByName ?? r.enteredByUsername}`
 			: 'Transfer');
+	// ── the phone's list: two lines a row, by day, the running balance at the right ──
+	const phoneRow = (r: Row): PhoneTx => {
+		const mark = r.kind === 'valuationMark';
+		const transfer = r.transferPartnerId !== null;
+		return {
+			id: r.id,
+			date: r.date,
+			transfer,
+			name: mark ? 'Value update' : transfer ? transferLabel(r) : (r.payeeName ?? noPayeeName(r)),
+			detail: mark
+				? r.markTargetPaise === null ? '' : `Now ${formatPaise(Math.abs(r.markTargetPaise))}`
+				: (r.categoryName ?? (transfer ? 'Transfer' : 'Uncategorized')) +
+					(isCrossCurrencyLeg(r) ? `, ${m.money(Math.abs(r.counterpartAmountPaise ?? 0), { currency: r.counterpartCurrency ?? account.currency })}` : ''),
+			warn: !mark && !transfer && r.categoryId === null,
+			amount: m.signedMoney(r.amountPaise, { currency: account.currency }),
+			tone: transfer ? '' : mark ? toneClass(r.amountPaise) : flowToneClass(r.amountPaise),
+			aside: formatPaise(r.balancePaise),
+			currency: account.currency,
+			// Nothing to swipe on a closed account, or a transfer whose other half can't be changed.
+			swipe: isOpen && !(transfer && (!r.counterpartAccountId || r.counterpartClosed)) ? { accountId: account.id, updatedAt: r.updatedAt, duplicate: !mark } : undefined
+		};
+	};
+	/** Newest first by date, whatever the window's table is sorted by. */
+	const asTx = (r: Row) => ({ date: r.date, amountPaise: r.amountPaise, kind: r.kind, transfer: r.transferPartnerId !== null, categoryId: r.categoryId, payeeName: r.payeeName });
+	const phoneShown = $derived(phone.current && sorted ? sortRows([...pd.view.rows].reverse().filter((r) => matchesTx(pf, asTx(r))), pf.sort) : []);
+	const phoneRows = $derived(phoneShown.map(phoneRow));
+	const chips = $derived(filterChips(pf, { category: catName, account: () => '' }));
+	/** The row of the same day that Move up or down would pass; the list runs newest first. */
+	const beside = (id: string, way: 'up' | 'down') => {
+		const i = pd.view.rows.findIndex((r) => r.id === id);
+		const n = i < 0 ? undefined : pd.view.rows[i + (way === 'up' ? 1 : -1)];
+		return !filterOn(pf) && !!n && n.date === pd.view.rows[i]!.date;
+	};
+	async function shift(id: string, way: 'up' | 'down') {
+		const a = await postAction(`/accounts/${account.id}?/reorderTx`, { txId: id, direction: way });
+		if (a.ok) await refreshInPlace();
+		else phoneNotice.show(a.errors._ ?? 'Not moved. Try again');
+	}
+
 	/** The name a row is announced by (checkbox + row actions): payee, counterpart or mark. */
 	const rowName = (r: Row): string =>
 		r.kind === 'valuationMark'
@@ -926,9 +1047,9 @@
      section and currency as meta, Share and (a holding) Update value as flyouts. 12 px to the
      toolbar: header and toolbar are one block over the table (first row at or above 190 px). -->
 {#snippet detailsLine()}
-	<span>{#each details as d, i (d.key)}{i > 0 ? ', ' : ''}{#if d.showLabel}{d.label}{' '}{/if}<span class="num text-text">{detailText(d)}</span>{/each}{#each pd.workedOut as w, i (w.key)}{details.length + i > 0 ? ', ' : ''}<span
+	<span>{#each details as d, i (d.key)}{i > 0 ? ', ' : ''}{#if d.showLabel}{d.label}{' '}{/if}<span class="num text-text phone:text-text-muted">{detailText(d)}</span>{/each}{#each pd.workedOut as w, i (w.key)}{details.length + i > 0 ? ', ' : ''}<span
 				title={w.kind === 'date' ? 'Worked out from the date you typed, by the scheme’s rule' : 'Money put in since 1 April (the rows Invested counts), of the yearly limit'}
-				>{w.label}{' '}<span class="num text-text"
+				>{w.label}{' '}<span class="num text-text phone:text-text-muted"
 					>{w.kind === 'date'
 						? formatDate(w.value)
 						: `${m.money(w.paise, { currency: account.currency })} of ${m.money(w.limitPaise, { currency: account.currency })}`}</span
@@ -936,16 +1057,25 @@
 			>{/each}</span>
 {/snippet}
 
-<PageHeader title={account.name} tight meta={details.length + pd.workedOut.length > 0 ? detailsLine : undefined}>
+{#if phone.current && account.status !== 'open' && canWrite}
+	<div class="-mx-4 -mt-4 mb-4 flex items-start gap-2.5 bg-warn-weak py-2.5 pr-2 pl-4">
+		<Info size={20} class="flex-none text-warn" aria-hidden="true" />
+		<span class="min-w-0 flex-1 text-body">This account is closed. Reopen it to add or change transactions.</span>
+		<button type="button" class="-my-1 h-11 flex-none rounded-control px-2 text-touch font-semibold active:bg-control-hover" disabled={reopening} onclick={() => void reopen()}>Reopen</button>
+	</div>
+{/if}
+<!-- On a phone the details come under the figure (the set). -->
+<PageHeader title={account.name} tight meta={details.length + pd.workedOut.length > 0 && !phone.current ? detailsLine : undefined}>
 	{#snippet headline()}
 		<div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-			<span class="num text-display font-normal {levelToneClass(pd.view.asOfTodayPaise)}"
+			<span class="-mb-1 hidden w-full text-caption text-text-muted phone:block">{pd.showReturn ? 'Value' : 'Balance'}</span>
+			<span class="num text-display font-normal phone:w-full {levelToneClass(pd.view.asOfTodayPaise)}"
 				><Figure text={formatPaise(pd.view.asOfTodayPaise)} /></span
 			>
 			{#if pd.holding && pd.showReturn && pd.holding.earnedPaise !== null}
 				<!-- Rule 4: a closed holding holds nothing; it shows what it earned, money out minus money in. -->
 				<span class="num text-body {toneClass(pd.holding.earnedPaise)}"
-					>{pd.holding.earnedPaise < 0 ? 'Lost' : 'Earned'} {m.signedMoney(pd.holding.earnedPaise, { currency: account.currency })}</span
+					>{pd.holding.earnedPaise < 0 ? `Lost ${total(-pd.holding.earnedPaise)}` : `Earned ${signedTotal(pd.holding.earnedPaise)}`}</span
 				>
 				{#if pd.holding.annualReturn !== null}
 					<span class="num text-body {toneClass(pd.holding.annualReturn)}" title={`Since ${formatDate(pd.holding.trackedSince ?? '')}`}
@@ -954,7 +1084,7 @@
 				{/if}
 			{:else if pd.holding && pd.showReturn && pd.holding.paidOutRate !== null}
 				<!-- C1 A: interest paid out where it lands (the bank), so the holding shows its stated rate. -->
-				<span class="num text-body text-text-muted">Invested {formatPaise(pd.holding.costBasisPaise)}</span>
+				<span class="num text-body text-text-muted">Invested {total(pd.holding.costBasisPaise)}</span>
 				<span class="num text-body" title="Interest paid out where it lands; the rate from its details"
 					>{formatPercent(pd.holding.paidOutRate)} a year, paid out</span
 				>
@@ -964,9 +1094,9 @@
 					>EPS pension, counted at what was paid in</span
 				>
 			{:else if pd.holding && pd.showReturn}
-				<span class="num text-body text-text-muted">Invested {formatPaise(pd.holding.costBasisPaise)}</span>
+				<span class="num text-body text-text-muted phone:hidden">Invested {total(pd.holding.costBasisPaise)}</span>
 				<span class="num text-body {toneClass(pd.holding.returnPaise)}"
-					>{m.signedMoney(pd.holding.returnPaise, { currency: account.currency })}{#if pd.holding.returnPct !== null}{' '}({pctText(pd.holding.returnPct)}){/if}</span
+					>{signedTotal(pd.holding.returnPaise)}{#if pd.holding.returnPct !== null}{' '}({pctText(pd.holding.returnPct)}){/if}</span
 				>
 				<!-- I2: return per year since tracking began (S2 RD6); nothing until there's a year and a value update. -->
 				{#if pd.holding.annualReturn !== null}
@@ -978,23 +1108,23 @@
 			<!-- C7 / rule 3: when a holding's value or a loan's outstanding was
 			     last known; amber once stale. -->
 			{#if pd.holding?.isHolding && pd.holding.markable && pd.holding.lastUpdated && isOpen}
-				<span class="text-body {pd.holding.stale ? 'text-warn' : 'text-text-muted'}" title={formatDate(pd.holding.lastUpdated)}
+				<span class="phone:hidden text-body {pd.holding.stale ? 'text-warn' : 'text-text-muted'}" title={formatDate(pd.holding.lastUpdated)}
 					>Last updated {updatedAgo(pd.holding.lastUpdated, pd.view.todayDate)}</span
 				>
 			{/if}
 			{#if pd.view.projectedPaise !== pd.view.asOfTodayPaise}
-				<span class="num text-body text-text-muted">{formatPaise(pd.view.projectedPaise)} including upcoming</span>
+				<span class="num text-body text-text-muted">{total(pd.view.projectedPaise)} including upcoming</span>
 			{/if}
 			<!-- The section is in the top bar's path now (All accounts / Loans / HDFC), not repeated here. -->
-			<span class="text-body text-text-muted">{account.currency}</span>
+			<span class="text-body text-text-muted phone:hidden">{account.currency}</span>
 			{#if pd.myShare}
 				<!-- H2 RD8: the register keeps the full amounts; the header says the viewer's part. -->
-				<span class="num text-body text-text-muted">Your share {formatShare(pd.myShare.bp)}, {formatPaise(pd.myShare.partPaise)}</span>
+				<span class="num text-body text-text-muted">Your share {formatShare(pd.myShare.bp)}, {total(pd.myShare.partPaise)}</span>
 				{#if pd.side === 'Liability'}
-					<span class="num text-body text-text-muted">You're liable for the full {formatPaise(Math.abs(pd.view.asOfTodayPaise))}</span>
+					<span class="num text-body text-text-muted">You're liable for the full {total(Math.abs(pd.view.asOfTodayPaise))}</span>
 				{/if}
 			{/if}
-			{#if account.status !== 'open'}<Badge variant="secondary">Closed</Badge>{/if}
+			{#if account.status !== 'open'}{#if phone.current}<span class="text-body text-text-muted">Closed</span>{:else}<Badge variant="secondary">Closed</Badge>{/if}{/if}
 			<!-- MC3: native is primary; a foreign account shows its base equivalent, or an honest
 			     "rate needed" with the way to set it (MC1). -->
 			{#if account.currency !== pd.baseCurrency}
@@ -1006,6 +1136,7 @@
 					<span class="num text-body text-text-muted">{m.baseApprox(pd.baseApproxPaise)}</span>
 				{/if}
 			{/if}
+			{#if phone.current && details.length + pd.workedOut.length > 0}<span class="w-full text-body text-text-muted">{@render detailsLine()}</span>{/if}
 		</div>
 	{/snippet}
 	{#snippet actions()}
@@ -1014,7 +1145,7 @@
 			     button and stays inside the page column: a long headline wraps the actions to the left
 			     edge, where an end-aligned flyout lay over the sidebar. -->
 			<Popover.Root bind:open={markOpen}>
-				<Popover.Trigger class={standardBtn}><TrendingUp size={16} aria-hidden="true" /> Update value</Popover.Trigger>
+				<Popover.Trigger class="{standardBtn} phone:hidden"><TrendingUp size={16} aria-hidden="true" /> Update value</Popover.Trigger>
 				<Popover.Portal>
 					<Popover.Content
 						sideOffset={4}
@@ -1026,7 +1157,7 @@
 						<form
 							method="POST"
 							action="?/mark"
-							use:enhance={() => async ({ update }) => { await update(); markOpen = false; }}
+							use:enhance={() => async ({ result, update }) => { await update(); markOpen = false; undoFrom(result); }}
 							class="flex flex-col gap-3"
 						>
 							<label class="flex flex-col gap-1 text-caption font-normal text-text-muted">
@@ -1049,7 +1180,7 @@
 			</Popover.Root>
 		{/if}
 		{#if canWrite}
-		<button type="button" class={standardBtn} onclick={() => (editOpen = true)}>
+		<button type="button" class="{standardBtn} phone:hidden" onclick={() => (editOpen = true)}>
 			<ColourIcon name="edit" size={16} /> Edit account
 		</button>
 		{/if}
@@ -1132,7 +1263,7 @@
 		<!-- F1 RD15: Fluent ContentDialog with three answers (move, adjust, cancel). It stays open on a
 		     refusal so the message shows beside the field; it never light-dismisses. -->
 		<Dialog.Root bind:open={closeOpen}>
-			<Dialog.Content class="sm:max-w-[28rem]" showCloseButton={false} interactOutsideBehavior="ignore">
+			<Dialog.Content class="sm:max-w-[32rem]" showCloseButton={false} interactOutsideBehavior="ignore">
 				{#if pd.closeUpcoming}
 				<!-- Rows dated after today would stay outside the close; it waits for them. -->
 				<Dialog.Header>
@@ -1147,9 +1278,10 @@
 					<Dialog.Title>Close {account.name}?</Dialog.Title>
 					<Dialog.Description class="text-body text-text">
 						{account.name} still {pd.closeBalancePaise > 0 ? 'holds' : 'owes'}
-						<span class="num">{formatPaise(Math.abs(pd.closeBalancePaise))}</span>.{#if pd.closeBalancePaise > 0}
-							Move it to the account it went to. If it's gone, write it off as a loss.{:else} Move it to another account, or close with
-							an adjustment that sets the balance to zero.{/if}
+						<span class="num">{formatPaise(Math.abs(pd.closeBalancePaise))}</span>. {pd.closeBalancePaise > 0
+							? "Move it to the account it went to. If it's gone, write it off as a loss."
+							: 'Move it to another account, or close with an adjustment that sets the balance to zero.'}
+						{#if closeOthers}<span class="mt-2 block">{closeOthers}</span>{/if}
 					</Dialog.Description>
 				</Dialog.Header>
 				<form
@@ -1185,7 +1317,8 @@
 					{/if}
 					{#if fieldErrors?.closeAmount}<span class={errCls}>{fieldErrors.closeAmount}</span>{/if}
 				</form>
-				<Dialog.Footer>
+				<!-- The write-off's button holds an amount of any length: the row wraps, or it ran past the dialog. -->
+				<Dialog.Footer class="flex-wrap">
 					<Button type="submit" form="close-account" name="mode" value="move" disabled={closeBusy || !closeTarget}>
 						{pd.closeBalancePaise > 0 ? 'Move and close' : 'Pay and close'}
 					</Button>
@@ -1201,8 +1334,8 @@
 		<!-- H2 Members (DL-17): who has access, in a header flyout. A holder always sees the list;
 		     only the OWNER can share/remove. -->
 		{#if canWrite}
-		<Popover.Root>
-			<Popover.Trigger class={standardBtn}>
+		<Popover.Root bind:open={shareOpen}>
+			<Popover.Trigger class="{standardBtn} phone:hidden">
 				{#if pd.holders.length > 1}
 					<ColourIcon name="share" size={16} /> Shared with {pd.holders.length - 1}
 				{:else if pd.isOwner}
@@ -1215,6 +1348,7 @@
 				<Popover.Content
 					sideOffset={4}
 					align="end"
+					collisionPadding={8}
 					class="z-50 max-h-(--bits-popover-content-available-height) w-85 overflow-y-auto rounded-overlay border border-border bg-popover p-4 text-popover-foreground shadow-[var(--shadow-pop)] outline-none {flyoutMotion}"
 				>
 					<p class="mb-2 text-body font-semibold">People with access</p>
@@ -1287,7 +1421,11 @@
 										<Input
 											name={`share_${h.userId}`}
 											value={splitVal(h)}
-											oninput={(e) => (splitVals[h.userId] = e.currentTarget.value)}
+											oninput={(e) => {
+												splitVals[h.userId] = e.currentTarget.value;
+												const [other, rest] = [pd.holders.length === 2 ? pd.holders.find((x) => x.userId !== h.userId) : undefined, restOf(e.currentTarget.value)];
+												if (other && rest !== null) splitVals[other.userId] = rest;
+											}}
 											inputmode="decimal"
 											class="num w-20 text-right"
 										/>
@@ -1303,6 +1441,7 @@
 									<DateField name="from" bind:value={() => splitFrom || pd.view.todayDate, (v) => (splitFrom = v)} class="w-full" />
 								</label>
 								<p class="text-caption text-text-muted">Earlier dates keep the split they had.</p>
+								{#if fieldErrors?.from}<span class={errCls}>{fieldErrors.from}</span>{/if}
 								{#if fieldErrors?.split}<span class={errCls}>{fieldErrors.split}</span>{/if}
 								<div class="flex justify-end gap-2">
 									<Button type="submit" variant="outline" disabled={splitTotalBp !== 10_000}>Save</Button>
@@ -1316,7 +1455,7 @@
 						{/if}
 					{/if}
 					{#if form && 'splitSaved' in form && form.splitSaved}<StatusBar trigger={form} class="mt-3">Split saved.</StatusBar>{/if}
-					{#if form && 'shared' in form && form.shared}<StatusBar trigger={form} class="mt-3">Shared from today. Earlier dates stay yours.</StatusBar>{/if}
+					{#if form && 'shared' in form && form.shared}<StatusBar trigger={form} class="mt-3">{sharedNow(pd.holders.find((h) => h.userId === form.sharedWith)?.displayName ?? 'them', { people: pd.holders.length, stated: pd.split.statedFrom !== null })}</StatusBar>{/if}
 					{#if form && 'unshared' in form && form.unshared}<StatusBar trigger={form} class="mt-3">Access removed from today.</StatusBar>{/if}
 					{#if removingHolder}
 						<ConfirmDialog
@@ -1326,7 +1465,7 @@
 							fields={{ targetUserId: removingHolder.userId }}
 							confirmLabel="Remove"
 						>
-							From today {removingHolder.displayName} can only read this account's rows up to yesterday, and sees nothing after. You can share it with them again later.
+							{stopQuestion(removingHolder.displayName, removingHolder.keeps)}
 						</ConfirmDialog>
 					{/if}
 				</Popover.Content>
@@ -1340,10 +1479,10 @@
 				items={[
 					{ href: `/accounts/${pd.family.parent.id}`, label: pd.family.parent.label, current: account.id === pd.family.parent.id && !pd.chartView },
 					{ href: `/accounts/${pd.family.child.id}`, label: pd.family.child.label, current: account.id === pd.family.child.id },
-					{ href: `/accounts/${pd.family.parent.id}?view=chart`, label: 'Chart', current: account.id === pd.family.parent.id && pd.chartView }
+					...(phone.current ? [] : [{ href: `/accounts/${pd.family.parent.id}?view=chart`, label: 'Chart', current: account.id === pd.family.parent.id && pd.chartView }])
 				]}
 			/>
-		{:else if pd.showReturn}
+		{:else if pd.showReturn && !phone.current}
 			<!-- I1 placement B: Transactions is the default and opens as before; Chart swaps the register out. -->
 			<LinkSwitch
 				label="View"
@@ -1355,6 +1494,24 @@
 		{/if}
 	{/snippet}
 </PageHeader>
+
+{#if phone.current && !pd.chartView}
+	<!-- The set: a holding's chart, the page's one action, then what is shown once. -->
+	{#if pd.chart && pd.chart.points.length >= 2}
+		<div class="mb-4">
+			<ValueInvested points={pd.chart.points} currency={account.currency} height={180} />
+			<div class="mt-3"><LinkSwitch fill label="Range" items={RANGES.map((r) => ({ href: `${page.url.pathname}?range=${r}`, label: r === 'ALL' ? 'All' : r, current: pd.chart?.timeframe === r }))} /></div>
+		</div>
+	{/if}
+	{#if pd.holding?.isHolding && pd.holding.markable && isOpen}
+		<Button class="h-12 w-full" onclick={updateValue}><TrendingUp class="size-5" aria-hidden="true" />Update value</Button>
+		<dl class="-mx-4 mb-1 text-touch">
+			{#each [...(pd.showReturn && !pd.paidInOnly ? [['Invested', total(pd.holding.costBasisPaise), '']] : []), ...(pd.holding.lastUpdated ? [['Last updated', formatDate(pd.holding.lastUpdated), pd.holding.stale ? 'text-warn' : '']] : [])] as [k, v, tone] (k)}
+				<div class="flex min-h-13 items-center justify-between gap-3 border-b border-divider px-4"><dt class="text-text-muted">{k}</dt><dd class="num {tone}">{v}</dd></div>
+			{/each}
+		</dl>
+	{/if}
+{/if}
 
 {#if pd.holding?.passedZero}
 	<!-- Payments alone passed zero; the interest was never recorded. No calculation (data hard line). -->
@@ -1382,7 +1539,7 @@
 {:else}
 <!-- One toolbar row (the register mock): search, the Filter flyout, the count, New transaction.
      With rows selected the row holds the bulk commands instead (C4 bulk set-category / delete). -->
-<div class="mb-2 flex min-h-8 flex-wrap items-center gap-control">
+<div class="mb-2 flex min-h-8 flex-wrap items-center gap-control phone:hidden">
 	{#if selected.size > 0}
 		<span class="text-body">{selected.size} selected</span>
 		<!-- A closed account's rows don't change (F1): no bulk commands, only Clear selection. -->
@@ -1517,8 +1674,7 @@
 		<Button variant="ghost" onclick={exportCsv}><Download aria-hidden="true" /> Export</Button>
 	{/if}
 	<span class="text-caption text-text-muted">
-		{filterActive ? `${m.count(shownCount)} of ${m.count(totalCount)}` : m.count(totalCount)}
-		{totalCount === 1 ? 'transaction' : 'transactions'}
+		{#if sorted}{filterActive ? `${m.count(shownCount)} of ${m.count(totalCount)}` : m.count(totalCount)} {totalCount === 1 ? 'transaction' : 'transactions'}{:else}Sorting…{/if}
 	</span>
 	<!-- While rows are selected the row holds only their commands (Gmail), so it never wraps. -->
 	{#if isOpen && selected.size === 0}
@@ -1532,7 +1688,7 @@
 	<StatusBar intent="info" autoDismiss={false} dismissible={false} class="mb-2"
 		>This account was shared with you until {formatDate(pd.view.access.heldUntil)}. You can read its rows up to then; the people who hold it now can change them.</StatusBar
 	>
-{:else if account.status !== 'open'}
+{:else if account.status !== 'open' && !phone.current}
 	<p class="mb-2 text-body text-text-muted">This account is closed. Reopen it from Edit account to add transactions.</p>
 {/if}
 {#if fieldErrors?._}
@@ -1553,12 +1709,33 @@
 		{/snippet}
 	</StatusBar>
 {/if}
+<!-- Money dated before the account's start (C4 RD5 allows it): net worth counts the account only from then, so
+     the page says so, and one press moves the start (F1 RD26). -->
+{#if pd.beforeStart && !pd.chartView && phone.current}
+	<!-- As the closed account's note at the top, with room for a longer button under the words. -->
+	<div class="-mx-4 mt-3 mb-1 flex items-start gap-2.5 bg-warn-weak pt-2.5 pr-4 pl-4">
+		<Info size={20} class="flex-none text-warn" aria-hidden="true" />
+		<form method="POST" action="?/moveStart" use:enhance class="min-w-0 flex-1 text-body">
+			{beforeStartText(pd.beforeStart)}
+			<button type="submit" class="-ml-2 block h-11 rounded-control px-2 text-left text-touch font-semibold active:bg-control-hover">Change start date to {formatDate(pd.beforeStart.first)}</button>
+		</form>
+	</div>
+{:else if pd.beforeStart && !pd.chartView}
+	<StatusBar intent="info" autoDismiss={false} dismissible={false} class="mb-2">
+		{beforeStartText(pd.beforeStart)}
+		{#snippet action()}
+			<form method="POST" action="?/moveStart" use:enhance>
+				<Button type="submit" variant="ghost" size="xs" class="text-brand-ink">Change start date to {formatDate(pd.beforeStart!.first)}</Button>
+			</form>
+		{/snippet}
+	</StatusBar>
+{/if}
+{#if form && 'startMoved' in form && form.startMoved}<StatusBar trigger={form} class="mb-2 phone:mt-3">The start date is now {formatDate(form.startMoved)}.</StatusBar>{/if}
 {#if form && 'accountSaved' in form && form.accountSaved}<StatusBar trigger={form} class="mb-2">Account saved.</StatusBar>{/if}
 {#if form?.closed}<StatusBar trigger={form} class="mb-2">Account closed.</StatusBar>{/if}
-{#if form?.reopened}<StatusBar trigger={form} class="mb-2">Account reopened.</StatusBar>{/if}
+{#if form?.reopened}<StatusBar trigger={form} autoDismiss={!form.emptied} class="mb-2">{reopenedWords(form.emptied, formatPaise)}</StatusBar>{/if}
 {#if form && 'duplicated' in form && form.duplicated}<StatusBar trigger={form} class="mb-2">Duplicated.</StatusBar>{/if}
 {#if form && 'reordered' in form && form.reordered}<StatusBar trigger={form} class="mb-2">Order updated.</StatusBar>{/if}
-{#if form && 'marked' in form && form.marked}<StatusBar trigger={form} class="mb-2">Value updated.</StatusBar>{/if}
 {#if form && 'bulked' in form && form.bulked}
 	{#if form.op === 'delete' && form.deletedIds.length > 0}
 		<StatusBar trigger={form} autoDismiss={false} class="mb-2">
@@ -1573,7 +1750,22 @@
 	{:else if form.op === 'delete' && form.skippedHidden}
 		<StatusBar intent="warning" trigger={form} class="mb-2">Nothing deleted.{#if form.skippedHidden}{' '}{form.skippedHidden} {form.skippedHidden === 1 ? 'transfer was' : 'transfers were'} left: the other half is in an account you can't see.{/if}</StatusBar>
 	{:else if form.op !== 'delete'}
-		<StatusBar intent={form.affected === 0 ? 'warning' : 'success'} trigger={form} class="mb-2">
+		{@const previous = form.previous}
+		{@const setTo = form.setTo}
+		{#snippet undoCategory()}
+			<form method="POST" action="?/restoreCategoriesTx" use:enhance>
+				<input type="hidden" name="setTo" value={setTo ?? ''} />
+				{#each previous as p (p.id)}<input type="hidden" name="ids" value={p.id} /><input type="hidden" name="was" value={p.categoryId ?? ''} />{/each}
+				<Button type="submit" data-undo variant="ghost" size="xs" class="text-brand-ink">Undo</Button>
+			</form>
+		{/snippet}
+		<StatusBar
+			intent={form.affected === 0 ? 'warning' : 'success'}
+			trigger={form}
+			autoDismiss={previous.length === 0}
+			action={previous.length > 0 ? undoCategory : undefined}
+			class="mb-2"
+		>
 			Updated {m.count(form.affected)} {form.affected === 1 ? 'transaction' : 'transactions'}{#if form.skippedTransfers}; {form.skippedTransfers} {form.skippedTransfers === 1 ? 'transfer takes' : 'transfers take'} no category{/if}.
 		</StatusBar>
 	{/if}
@@ -1584,13 +1776,79 @@
 	</StatusBar>
 {/if}
 
-{#if !pd.chartView}
+{#if !pd.chartView && phone.current}
+	{#snippet phoneEnd()}
+		{@const joined = pd.view.access.joined}
+		{#if !filterOn(pf) && (joined || account.openingPaise !== 0 || account.openingDate)}
+			{@const on = joined?.date ?? account.openingDate}
+			<div class="flex min-h-14 items-center gap-3 px-4 py-1.5 text-text-muted">
+				<span class="min-w-0 flex-1"><span class="block text-touch">{joined ? 'Balance when you joined' : 'Starting balance'}</span>{#if on}<span class="block text-body">{formatDate(on)}</span>{/if}</span>
+				<span class="num text-touch">{formatPaise(joined?.balancePaise ?? account.openingPaise)}</span>
+			</div>
+		{/if}
+	{/snippet}
+	{#if chips.length > 0}
+		<div class="flex flex-wrap gap-2 pt-3 pb-1">
+			{#each chips as c, i (i)}<PhoneChip label={c} onclick={() => (filtering = true)} />{/each}
+			<button type="button" class="h-11 rounded-control px-3 text-body font-semibold active:bg-control-hover" onclick={() => (pf = NO_FILTER)}>Clear</button>
+		</div>
+	{/if}
+	{#if nothingYet(pd.view)}
+		<EmptyState icon="transactions" title="No transactions yet" text={isOpen ? 'Add what you spend as you spend it.' : undefined} />
+	{:else if phoneRows.length === 0 && filterOn(pf) && list.next === null}
+		<PhoneEmpty glyph={ListFilter} title="No transactions match" text="Change the filter, or clear it to see everything." quiet under action={{ label: 'Change the filter', run: () => (filtering = true) }} />
+	{:else if !sorted}
+		<p class="py-3 text-body text-text-muted" role="status">Sorting…</p>
+	{:else}
+		<PhoneTxList
+			selects={canWrite}
+			partial={narrows(pf)}
+			flat={pf.sort === 'largest'}
+			rows={phoneRows}
+			todayIso={pd.view.todayDate}
+			more={list.next !== null}
+			failed={list.failed}
+			onmore={() => void list.more()}
+			account={account.id}
+			landed={landedId}
+			end={phoneEnd}
+		/>
+		{#if canWrite}
+			<PhoneBulk
+				ids={phoneRows.map((r) => r.id)}
+				every={async () => {
+					await list.all();
+					return phoneShown.map((r) => r.id);
+				}}
+				categoryGroups={pd.categoryGroups}
+				row={(id) => {
+					const r = phoneRows.find((x) => x.id === id);
+					return r?.swipe?.duplicate ? rowActOf(r) : null;
+				}}
+				move={{ can: beside, run: shift }}
+				closed={!isOpen}
+			/>
+		{/if}
+	{/if}
+	<PhoneTxFilter
+		bind:open={filtering}
+		value={pf}
+		todayIso={pd.view.todayDate}
+		payees={pd.payees}
+		categoryGroups={pd.categoryGroups}
+		count={async (f) => {
+			await list.all();
+			return pd.view.rows.filter((r) => matchesTx(f, asTx(r))).length;
+		}}
+		onapply={(f) => (pf = f)}
+	/>
+{:else if !pd.chartView}
 <TableFrame>
 	<!-- One table style (.data-table, dense register rows). Date is a column (the mock); Memo gets
 	     its own column from 1300 px and follows the payee as a caption below that (DL-13). Row
 	     actions float at the row's end on hover or focus, over the balance (Outlook's hover
 	     actions), so they cost no column. -->
-	<table class="data-table dense min-w-160" bind:this={tableEl}>
+	<table class="data-table dense" style="min-width:{colWidths.floor}px" bind:this={tableEl}>
 		<colgroup>
 			{#each ['check', 'date', 'payee', 'category', 'notes', 'outflow', 'inflow', 'balance'] as id (id)}<col style={colWidths.style(id)} />{/each}
 		</colgroup>
@@ -1752,7 +2010,7 @@
 				</tr>
 			{/if}
 
-			{#if pd.view.rows.length === 0 && account.openingPaise === 0}
+			{#if nothingYet(pd.view)}
 				<tr>
 					<!-- An empty register says so and offers the action (item 3, Monarch,
 					     Copilot, the Microsoft Store): the button is the toolbar's New transaction. -->
@@ -1825,7 +2083,7 @@
 				<form
 					method="POST"
 					action="?/editTx"
-					use:enhance={() => async ({ update }) => { await update(); editingId = null; }}
+					use:enhance={() => async ({ result, update }) => { await update(); editingId = null; undoFrom(result, r); }}
 					onkeydown={(e) => {
 						// Esc cancels the edit (a calendar or list inside that took the Esc keeps it).
 						if (e.key === 'Escape' && !e.defaultPrevented) {
@@ -1889,11 +2147,13 @@
 			<!-- Payee: the payee (click to edit), or the transfer counterpart / the valuation update
 			     (pair- or mark-managed, read-only). -->
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-			<td class="truncate" title={r.payeeName ?? r.counterpartAccountName ?? undefined} onclick={(e) => cellClick(e, r, 'payee')}>
+			<!-- A value update has no category, so its text runs on into that empty cell: the amount was cut
+			     off at 1232. The z keeps it above that cell's hover ground. -->
+			<td class={r.kind === 'valuationMark' ? 'whitespace-nowrap' : 'truncate'} title={r.payeeName ?? r.counterpartAccountName ?? undefined} onclick={(e) => cellClick(e, r, 'payee')}>
 				<!-- The payee takes the free space and truncates; the stamp keeps its width and an 8 px gap
 				     (a floated stamp let the full-width payee button run under it). -->
 				<div class="flex min-w-0 items-center gap-2">
-				<div class="min-w-0 flex-1 truncate">
+				<div class="min-w-0 flex-1 {r.kind === 'valuationMark' ? '' : 'truncate'}">
 				<!-- Who entered it, on a shared account: in the Payee cell, as in All transactions. -->
 				{#if r.kind === 'valuationMark'}
 					{#if editingCell(r, 'target')}
@@ -1902,9 +2162,9 @@
 								onblur={() => commitCell(r, 'target', ed.draft)} onkeydown={(e) => cellKeydown(e, r, 'target')}
 								class="{cellInputCls} num w-36 text-right" /></span>
 					{:else if ed.can(r, 'target')}
-						<button type="button" class="{cellViewCls} block max-w-full truncate font-normal" onclick={() => openCell(r, 'target')}>Value update to {formatPaise(r.markTargetPaise ?? 0)}</button>
+						<button type="button" class="{cellViewCls} relative z-1 block w-max max-w-[190%] truncate font-normal" onclick={() => openCell(r, 'target')}>Value update to {formatPaise(r.markTargetPaise ?? 0)}</button>
 					{:else}
-						<span class="block truncate">Value update to {formatPaise(r.markTargetPaise ?? 0)}</span>
+						<span class="relative z-1 block w-max max-w-[190%] truncate">Value update to {formatPaise(r.markTargetPaise ?? 0)}</span>
 					{/if}
 				{:else if r.transferPartnerId && editingCell(r, 'payee')}
 					<PayeeCombobox bind:inputRef={ed.input} bind:value={ed.draft} bind:transferAccountId={ed.payeeAccount} options={cellPayeeOptions}
@@ -1939,9 +2199,9 @@
 						onblur={() => editingCell(r, 'payee') && commitCell(r, 'payee', ed.draft)} onkeydown={(e) => cellKeydown(e, r, 'payee')}
 						class="w-full" />
 				{:else if ed.can(r, 'payee')}
-					<button type="button" class="{cellViewCls} max-w-full truncate font-normal" onclick={() => openCell(r, 'payee')}>{r.payeeName ?? 'No payee'}</button>
+					<button type="button" class="{cellViewCls} max-w-full truncate font-normal" onclick={() => openCell(r, 'payee')}>{r.payeeName ?? noPayeeName(r)}</button>
 				{:else}
-					{r.payeeName ?? 'No payee'}
+					{r.payeeName ?? noPayeeName(r)}
 				{/if}
 				</div>
 				{#if shared && (r.enteredByName ?? r.enteredByUsername) && !editingCell(r, 'payee') && !editingCell(r, 'target')}<span class="flex-none text-body text-text-muted">by {r.enteredByName ?? r.enteredByUsername}</span>{/if}
@@ -2034,6 +2294,11 @@
 	</form>
 {/snippet}
 
+
+{#if phone.current && canWrite}
+	<PhoneEditAccount bind:open={phoneEditing} data={pd} />
+	<PhoneShare bind:open={phoneSharing} data={pd} />
+{/if}
 
 <style>
 	/* The entry row's fields on the table's own column widths (check, date, payee, category, memo,

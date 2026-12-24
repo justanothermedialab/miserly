@@ -186,6 +186,8 @@ net-worth summary, distinct from daily spending
    A comparison of spending is written in words and coloured by meaning ("₹2,790 less than by this day
    in September" in green, "more than" in red), never as a signed figure. Signed figures stay where
    the sign is the meaning: balances, net worth and its change, net, returns, valuation updates.
+   **Amended 2026-12-22:** when last month has no spending recorded (a new user's first month), its
+   comparison and its line on the chart don't show: there is nothing to compare with.
 10. **The top bar's Add is the one accent**: page actions are Standard buttons; a
    dialog's primary stays Accent.
 

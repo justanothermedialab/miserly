@@ -1,8 +1,6 @@
 /**
  * prepare-server.mjs — assemble the self-contained server tree the Electron
- * shell wraps, with a better-sqlite3 that is PHYSICALLY INDEPENDENT of the
- * pnpm store (so building it for the Electron ABI can never touch the web
- * package's Node-ABI copy).
+ * shell wraps.
  * ============================================================================
  * Cross-platform (Windows/macOS/Linux — the team is on Windows, so no `cp -r`).
  * Steps:
@@ -10,14 +8,9 @@
  *   2. `pnpm deploy` apps/web into ./server (flat, prod-only tree).
  *   3. Copy the built build/ (deploy skips it — /build is gitignored) + the
  *      drizzle migrations (resolved at runtime via MISERLY_MIGRATIONS_DIR).
- *   4. DE-SHARE better-sqlite3, then install the Electron-ABI binary into it.
- *      pnpm links ./server's better-sqlite3 to the global content-addressable
- *      store; a naive electron-rebuild would rebuild it THERE and flip the web
- *      copy to the Electron ABI (NODE_MODULE_VERSION mismatch → dev/test/Docker
- *      break). So we replace it with a real, independent physical copy first,
- *      then fetch better-sqlite3's Electron prebuilt binary (falling back to a
- *      local compile) — all confined to ./server. @node-rs/argon2 is N-API
- *      (ABI-stable) — no rebuild.
+ *   4. Copy better-sqlite3 out of pnpm's store with this platform's binary only. Since 13 it is
+ *      N-API, like @node-rs/argon2: one binary for any Node or Electron, shipped in the package,
+ *      so nothing is fetched, compiled or rebuilt for Electron's ABI.
  *   5. Bundle build/ into one index.js and cut node_modules to the two native
  *      packages (a few hundred files to ship, not 19,000).
  * ============================================================================
@@ -33,17 +26,9 @@ const serverDir = path.join(desktopDir, 'server');
 const webBuild = path.resolve(desktopDir, '..', 'web', 'build');
 const webDrizzle = path.resolve(desktopDir, '..', 'web', 'drizzle');
 
-function run(cmd, cwd = desktopDir, env = process.env) {
+function run(cmd) {
   console.log(`\n$ ${cmd}`);
-  execSync(cmd, { cwd, stdio: 'inherit', env });
-}
-
-/** process.env with all npm_config_* keys removed — pnpm injects npm_config_runtime/
- *  target which would OVERRIDE prebuild-install's CLI flags and fetch the wrong ABI. */
-function envWithoutNpmConfig() {
-  const e = { ...process.env };
-  for (const k of Object.keys(e)) if (k.toLowerCase().startsWith('npm_config_')) delete e[k];
-  return e;
+  execSync(cmd, { cwd: desktopDir, stdio: 'inherit' });
 }
 
 /** Recursive rm that survives Windows. pnpm's content-addressable store marks its
@@ -110,9 +95,8 @@ fs.cpSync(webDrizzle, path.join(serverDir, 'drizzle'), { recursive: true });
 //     (build/index.js) never requires ANY of it.
 //     Deleting the .pnpm store entries frees the real bytes (everything else is
 //     a symlink into it); dangling symlinks the runtime never resolves are
-//     harmless. Runtime deps (better-sqlite3, @node-rs/argon2 + its bindings,
-//     bindings/file-uri-to-path/prebuild-install used by step 4) do NOT match
-//     these patterns and are left intact — the electron-smoke test (which runs
+//     harmless. Runtime deps (better-sqlite3, @node-rs/argon2 + its bindings)
+//     do NOT match these patterns and are left intact — the electron-smoke test (which runs
 //     first-run auth = argon2, and opens the DB = better-sqlite3) is the gate.
 const PRUNE_BUILD_TIME = [
   /^@esbuild\+/, /^esbuild@/, // esbuild + its 28 per-platform binaries (~283 MB)
@@ -140,75 +124,23 @@ if (fs.existsSync(pnpmStore)) {
   console.log(`\n✓ pruned ${pruned} build-time store entries + swept ${swept} dangling symlinks`);
 }
 
-// 4. Put the Electron-ABI better-sqlite3 into ./server WITHOUT touching pnpm's
-//    shared store (which the web package/tests/Docker use as Node ABI). This box
-//    has no MSVC, so we never COMPILE — better-sqlite3 publishes a prebuilt
-//    Electron binary (better-sqlite3-vX-electron-v130-...), which prebuild-install
-//    fetches deterministically. Steps:
-//      4a. Make ./server's better-sqlite3 an INDEPENDENT physical copy (fresh
-//          inodes) so nothing we write can reach the store.
-//      4b. Fetch the published Electron prebuild into that copy.
+// 4. better-sqlite3 as its own physical copy (pnpm's is a link into its store): the JS and this
+//    platform's binary; not the other seven, SQLite's source or node-addon-api (build-time only).
+const desktopRequire = createRequire(pathToFileURL(path.join(desktopDir, 'package.json')));
 const target = path.join(serverDir, 'node_modules', 'better-sqlite3');
 const realSrc = fs.realpathSync(target);
-
-// Resolve the tooling BEFORE de-sharing, while pnpm's .pnpm symlink context is
-// still intact (the flat copy below loses it). prebuild-install resolves its own
-// deps relative to its real location, so it still runs after the swap.
-const desktopRequire = createRequire(pathToFileURL(path.join(desktopDir, 'package.json')));
-const electronVersion = desktopRequire('electron/package.json').version;
-const originalRequire = createRequire(pathToFileURL(path.join(realSrc, 'package.json')));
-const prebuildInstallBin = originalRequire.resolve('prebuild-install/bin.js');
-
-// better-sqlite3 does `require('bindings')` at RUNTIME; flattening it into an
-// independent copy loses pnpm's .pnpm link to that dep. Locate its runtime deps
-// in the deployed .pnpm store (handles both pnpm virtual-store layouts) so we
-// can copy them INTO the copy below and make it fully self-contained.
-function findInPnpmStore(pkg) {
-  const pnpmDir = path.join(serverDir, 'node_modules', '.pnpm');
-  if (!fs.existsSync(pnpmDir)) return null;
-  const candidates = [
-    path.join(pnpmDir, 'node_modules', pkg), // flat virtual store
-    ...fs
-      .readdirSync(pnpmDir)
-      .filter((d) => d.startsWith(`${pkg}@`))
-      .map((d) => path.join(pnpmDir, d, 'node_modules', pkg)),
-  ];
-  return candidates.find((p) => fs.existsSync(path.join(p, 'package.json'))) ?? null;
-}
-const runtimeDepDirs = {};
-for (const dep of ['bindings', 'file-uri-to-path']) {
-  const dir = findInPnpmStore(dep);
-  if (dir) runtimeDepDirs[dep] = dir;
-}
-
-// 4a. Make ./server's better-sqlite3 an INDEPENDENT physical copy (fresh inodes)
-//     so nothing we write below can reach the shared store.
 const indep = `${target}__indep`;
-fs.rmSync(indep, { recursive: true, force: true });
-fs.cpSync(realSrc, indep, { recursive: true });
-if (fs.lstatSync(target).isSymbolicLink()) fs.unlinkSync(target);
-else fs.rmSync(target, { recursive: true, force: true });
-fs.renameSync(indep, target);
-
-// Make the copy self-contained: place its runtime deps in its own node_modules.
-const targetNM = path.join(target, 'node_modules');
-fs.mkdirSync(targetNM, { recursive: true });
-for (const [dep, dir] of Object.entries(runtimeDepDirs)) {
-  // realpath: `dir` is a link into .pnpm, which step 5 deletes; copy the package itself.
-  fs.cpSync(fs.realpathSync(dir), path.join(targetNM, dep), { recursive: true });
+rmrf(indep);
+for (const name of ['package.json', 'LICENSE', 'lib']) {
+  fs.cpSync(path.join(realSrc, name), path.join(indep, name), { recursive: true });
 }
-
-// 4b. Fetch the published Electron prebuild into that independent copy. Clear
-//     BOTH build/ and prebuilds/ first: the copy carries a Node-ABI prebuild
-//     that better-sqlite3's loader would otherwise prefer under Electron and
-//     crash on the first real DB open. Leave ONLY the Electron binary.
-fs.rmSync(path.join(target, 'build'), { recursive: true, force: true });
-fs.rmSync(path.join(target, 'prebuilds'), { recursive: true, force: true });
-run(
-  `node "${prebuildInstallBin}" --runtime electron --target ${electronVersion} --arch ${process.arch}`,
-  target,
-  envWithoutNpmConfig(), // pnpm's npm_config_runtime would otherwise force the Node ABI
-);
+// The binary goes where 26.12.0 and before had theirs, a place the package looks in first: a new zip
+// unzipped over an old folder then replaces the old one. Left in prebuilds/, the old one stayed, was
+// loaded first and is for another Electron, so Miserly didn't open.
+fs.cpSync(path.join(realSrc, 'prebuilds', `${process.platform}-${process.arch}.node`), path.join(indep, 'build', 'Release', 'better_sqlite3.node'));
+if (fs.lstatSync(target).isSymbolicLink()) fs.unlinkSync(target);
+else rmrf(target);
+fs.renameSync(indep, target);
 
 // 5. Bundle the server into ONE file and keep only the two native packages. The
 //    0.1.0 alpha shipped the whole deployed node_modules (19,305 files, 17,916 in
@@ -238,9 +170,8 @@ for (const name of fs.readdirSync(buildDir)) {
 }
 fs.renameSync(path.join(buildDir, 'bundle.js'), path.join(buildDir, 'index.js'));
 
-// The new node_modules: better-sqlite3 (already an independent copy with its own
-// bindings, step 4) and argon2 with whichever platform bindings pnpm installed
-// (the others are links to nothing).
+// The new node_modules: better-sqlite3 (step 4's copy) and argon2 with whichever platform
+// bindings pnpm installed (the others are links to nothing).
 const nm = path.join(serverDir, 'node_modules');
 const slim = `${nm}__slim`;
 rmrf(slim);
@@ -280,4 +211,4 @@ const count = (dir) => {
 count(serverDir);
 console.log(`\n✓ server bundled: ${files} files in ./server`);
 
-console.log('\n✓ server tree ready at', serverDir, '(server = Electron ABI prebuild; store untouched)');
+console.log('\n✓ server tree ready at', serverDir);

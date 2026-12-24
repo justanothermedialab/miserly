@@ -23,6 +23,7 @@
 		value = $bindable(),
 		size = 'md',
 		ariaLabel,
+		fill = false,
 		onChange
 	}: {
 		/** `accessKey`: an Alt+letter access key; the letter must occur in the label. */
@@ -30,6 +31,8 @@
 		value: T;
 		size?: 'sm' | 'md';
 		ariaLabel?: string;
+		/** The phone's: as wide as the page and 44 px tall. */
+		fill?: boolean;
 		onChange?: (value: T) => void;
 	} = $props();
 
@@ -102,12 +105,12 @@
 	bind:value={pressed}
 	onValueChange={handle}
 	aria-label={ariaLabel}
-	class="relative inline-flex gap-0.5 rounded-control border border-border bg-card-2 p-0.75"
+	class="relative rounded-control border border-border {fill ? 'flex h-11 bg-control' : 'inline-flex gap-0.5 bg-card-2 p-0.75'}"
 >
 	{#if ind}
 		<span
 			aria-hidden="true"
-			class="pointer-events-none absolute inset-y-0.75 left-0 rounded-control bg-card shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-control-hover dark:shadow-none {mark} after:absolute after:left-1/2 after:w-4 after:-translate-x-1/2 after:rounded-full after:bg-brand-mark after:content-[''] {glide ? 'transition-[translate,width] motion-normal ease-point' : ''}"
+			class="pointer-events-none absolute left-0 rounded-control bg-card dark:bg-control-hover {fill ? 'inset-y-0 ring-1 ring-border' : 'inset-y-0.75 shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:shadow-none'} {mark} after:absolute after:left-1/2 after:w-4 after:-translate-x-1/2 after:rounded-full after:bg-brand-mark after:content-[''] {glide ? 'transition-[translate,width] motion-normal ease-point' : ''}"
 			style="width:{ind.w}px;translate:{ind.x}px 0"
 		></span>
 	{/if}
@@ -115,7 +118,7 @@
 		<ToggleGroup.Item
 			value={o.value}
 			accesskey={o.accessKey}
-			class="relative cursor-pointer rounded-control border-0 bg-transparent font-normal transition-colors {pad} {value ===
+			class="relative cursor-pointer rounded-control border-0 bg-transparent font-normal transition-colors {pad} {fill ? 'flex-1' : ''} {value ===
 			o.value
 				? ind
 					? 'text-foreground'

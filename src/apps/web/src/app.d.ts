@@ -7,7 +7,12 @@ declare global {
 			user: import('$lib/server/auth/session').AuthedUser | null;
 		}
 		// interface PageData {}
-		// interface PageState {}
+		interface PageState {
+			/** A full sheet is open on the phone: the phone's Back closes it. */
+			sheet?: boolean;
+			/** What was typed on the phone's Search page, for Back from a result. */
+			search?: string;
+		}
 		// interface Platform {}
 	}
 }

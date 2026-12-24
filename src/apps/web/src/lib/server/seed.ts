@@ -15,6 +15,7 @@
  * first-run setup action right after the admin is created.
  * ============================================================================
  */
+import { BALANCE_ADJUSTMENT_CATEGORY_ID } from '../row-name';
 import { randomUUID } from 'node:crypto';
 import * as schema from './db/schema';
 import type { Db } from './db/client';
@@ -31,7 +32,7 @@ type AppDb = Db['db'];
  * uncategorized (Actual Budget's closeAccount similarly categorizes the
  * closing adjustment).
  */
-export const BALANCE_ADJUSTMENT_CATEGORY_ID = 'sys-balance-adjustment';
+export { BALANCE_ADJUSTMENT_CATEGORY_ID };
 
 interface SeedCategory {
   readonly name: string;
@@ -81,7 +82,7 @@ const STARTER: readonly SeedGroup[] = [
     ],
   },
   {
-    name: 'Health & Insurance',
+    name: 'Health and insurance',
     kind: 'spending',
     categories: [
       { name: 'Medical', colour: '#a0612c' },

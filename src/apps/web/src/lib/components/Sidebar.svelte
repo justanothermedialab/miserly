@@ -323,7 +323,7 @@
 	tabindex="-1"
 	data-region
 	aria-label="Navigation"
-	class="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden outline-none"
+	class="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden outline-none phone:hidden"
 	style="background:var(--base)"
 >
 	{#if pane === 'expanded'}
@@ -387,9 +387,9 @@
 				<Figure text={m.money(nav.netWorthPaise, { compact: m.compact })} />
 			</div>
 			{#if nav.monthChange}
-				{@const up = nav.monthChange.absPaise >= 0}
-				<div class="mt-0.75 text-body font-normal {up ? 'text-pos' : 'text-neg'}">
-					{up ? '+' : '−'}{wholeMoney(Math.abs(nav.monthChange.absPaise), { compact: m.compact })} this month
+				{@const chg = nav.monthChange.absPaise}
+				<div class="mt-0.75 text-body font-normal {chg > 0 ? 'text-pos' : chg < 0 ? 'text-neg' : 'text-text-muted'}">
+					{chg > 0 ? '+' : chg < 0 ? '−' : ''}{wholeMoney(Math.abs(nav.monthChange.absPaise), { compact: m.compact })} this month
 				</div>
 			{/if}
 		{:else}

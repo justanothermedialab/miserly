@@ -307,6 +307,23 @@ force-close only, with no confirmation):**
     closed, never deleted, with one exception: Undo import removes the accounts an import made,
     with all their rows, refused while one is shared. An import makes its accounts open, writes,
     then closes what Actual closed (at zero, nothing after today; otherwise open, flagged).
+26. **Money dated before an account's start says so, and offers to move the start** (2026-12-23).
+    Such a row stays allowed (C4 RD5) and every balance counts it, but the net worth line counts the
+    account only from its start (RD19), so the money was missing from past net worth with no word. Under
+    Date, the Add form (window and phone) says when the account starts and that net worth leaves out
+    anything earlier, with a tick, off until pressed, that moves the start to the new row's date; a transfer
+    moves both accounts' where both start later. The account's own page says how many transactions are
+    dated before its start, however they got there, with a button that does the same. The start goes to the
+    account's first row; the opening amount and every balance stay. Only someone who holds the account from
+    its start sees or does this, as in Edit account.
+27. **Closing a shared account names the other people and their part** (2026-12-23). With money
+    left, the close dialog says each one's share of it ("Bob's share is ₹5,000 (50%)."), and always that
+    "This account will close for Bob too." *Why:* a joint account closed into one's own moved the other's half with no word.
+28. **Reopening an emptied account says why it holds nothing** (2026-12-23). What a close moved or
+    wrote off stays where it went, so the account opens at zero: "Account reopened. The balance is ₹0 because
+    ₹12,400 was moved to HDFC Salary. Delete that transfer to bring it back." (or "was written off", "Delete
+    that entry"). It names the account's last transaction, whether or not the close made it. In lists the
+    write-off reads "Written off", not "No payee"; an import's own adjustment reads "Adjustment".
 
 ## Circle addendum (Epic 8 · multi-user)
 

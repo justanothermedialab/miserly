@@ -89,4 +89,25 @@ describe('PickCombobox', () => {
 		await fireEvent.mouseDown(getAllByRole('option')[1]!);
 		expect(picks[1]).toEqual(['c1', 'click']);
 	});
+
+	it('a click on the focused field does not open the list at a later focus (Quick add after a save)', async () => {
+		const { getByRole } = render(PickCombobox, { options, value: 'c1', openOnFocus: false });
+		const input = getByRole('combobox') as HTMLInputElement;
+		input.focus(); // the dialog's own focus: closed
+		expect(input.getAttribute('aria-expanded')).toBe('false');
+		await fireEvent.mouseDown(input);
+		expect(input.getAttribute('aria-expanded')).toBe('true');
+		input.blur();
+		await tick();
+		expect(input.getAttribute('aria-expanded')).toBe('false');
+		input.focus(); // the save puts the focus back
+		await tick();
+		expect(input.getAttribute('aria-expanded')).toBe('false');
+		// A click on the unfocused field still opens it.
+		input.blur();
+		await fireEvent.mouseDown(input);
+		input.focus();
+		await tick();
+		expect(input.getAttribute('aria-expanded')).toBe('true');
+	});
 });

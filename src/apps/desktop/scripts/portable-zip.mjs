@@ -44,7 +44,8 @@ fs.writeFileSync(
     'Keep it next to Miserly.exe. Moving or copying the whole Miserly folder takes your',
     'data with it. Deleting this folder deletes your data.',
     '',
-    'To back up: close Miserly, then copy miserly.db somewhere safe.',
+    'Miserly makes a backup every day in the backups folder here, and keeps the last 10.',
+    'Copy the newest one to another disk now and then.',
     '',
   ].join('\r\n'),
 );
@@ -54,11 +55,11 @@ fs.copyFileSync(path.resolve(desktopDir, '..', 'web', 'static', 'THIRD-PARTY-NOT
 
 execFileSync('python', [guideScript, path.join(stage, 'Miserly guide.html')], { stdio: 'inherit' });
 
-// 7-Zip from electron-builder's own dependencies (Windows' Compress-Archive is slow and
+// electron-builder's own 7-Zip, which it downloads once (Windows' Compress-Archive is slow and
 // cross-platform tar can't be relied on to write a zip).
 const builderRequire = createRequire(createRequire(pathToFileURL(path.join(desktopDir, 'package.json'))).resolve('electron-builder'));
-const appBuilderRequire = createRequire(builderRequire.resolve('app-builder-lib'));
-const { path7za } = appBuilderRequire('7zip-bin');
+const { getPath7za } = builderRequire('app-builder-lib/out/toolsets/7zip');
+const path7za = await getPath7za();
 fs.rmSync(zip, { force: true });
 execFileSync(path7za, ['a', '-tzip', '-mx=7', zip, 'Miserly', 'Miserly guide.html'], { cwd: stage, stdio: 'ignore' });
 

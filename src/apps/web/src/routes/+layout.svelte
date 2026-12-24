@@ -1,23 +1,41 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { accentBridge, installWindowsAccent } from '$lib/theme';
-	import { afterNavigate } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, preloadCode } from '$app/navigation';
 	import '../app.css';
 	import QuickAdd from '$lib/components/QuickAdd.svelte';
 	import AddAccount from '$lib/components/AddAccount.svelte';
 	import Sidebar from '$lib/components/Sidebar.svelte';
 	import TopBar from '$lib/components/TopBar.svelte';
+	import PhoneBar from '$lib/components/phone/PhoneBar.svelte';
+	import PhoneNav from '$lib/components/phone/PhoneNav.svelte';
+	import PhoneEmpty from '$lib/components/phone/PhoneEmpty.svelte';
+	import PhoneToast from '$lib/components/phone/PhoneToast.svelte';
+	import { phoneReach } from '$lib/phone-reach.svelte';
+	import { keepPlace } from '$lib/phone-scroll';
+	import { ignoreHasty } from '$lib/hasty-tap';
+	import { RotateCw } from '@lucide/svelte';
+	import { phoneNotice } from '$lib/phone-notice.svelte';
 	import StatusBar from '$lib/components/StatusBar.svelte';
+	import EditNotice from '$lib/components/EditNotice.svelte';
+	import { editNotice } from '$lib/edit-notice.svelte';
 	import { formatDate } from '$lib/dates';
 	import { fluentScroll } from '$lib/fluent-scroll';
 	import { focusRescue } from '$lib/focus-rescue';
+	import { watchUnsaved, type Unsaved } from '$lib/unsaved';
 	import { page, navigating } from '$app/state';
 	import { titleFor } from '$lib/page-title';
 	import { setFormatContext, setPrefsController, DEFAULT_PREFS } from '$lib/format-context';
 	import type { LayoutData } from './$types';
 	import type { UserPrefs } from '$lib/prefs';
+	import { setPhoneContext, usePhone } from '$lib/phone-context.svelte';
+	import { refreshOnReturn } from '$lib/phone-refresh';
 
 	let { children, data }: { children: import('svelte').Snippet; data: LayoutData } = $props();
+
+	// The phone layout, for lists that draw rows or a table; what the server drew comes first.
+	setPhoneContext(untrack(() => data.phone));
+	const phone = usePhone();
 
 	// S4 (H3 RD9): the admin reset this person's password, so they are told on the first page
 	// after the forced change, and every page after, until they close it. "12 Nov", with the
@@ -157,6 +175,16 @@
 		};
 	});
 
+	// The message with an amount's Undo is about the page it was on, and about the last thing done: another
+	// page, or an action that answers in the page (a delete, with an Undo of its own), closes it.
+	afterNavigate(({ from, to }) => {
+		if (from?.url.pathname !== to?.url.pathname) editNotice.clear();
+	});
+	$effect(() => {
+		// A reload empties the last answer: nothing new was done, and "is back to ₹450" stays to be read.
+		if (page.form) untrack(() => editNotice.clear());
+	});
+
 	// After a navigation that left focus nowhere (palette, account menu, back/forward: SvelteKit
 	// resets focus to <body>), land it on the page so Tab, F6 and screen readers start from the
 	// content, not the top of the document (hunt H-nav-A). Sidebar links keep their own focus
@@ -171,6 +199,51 @@
 	// toolbar that unmounts, a row that re-renders), land focus on the page instead of nowhere;
 	// a click outside an open Select or menu leaves focus where it was.
 	onMount(() => focusRescue(() => document.getElementById('app-content')));
+
+	// Typed text isn't lost to a reload, a closed tab or Back without a question. Browsers only for
+	// the first two: Electron answers beforeunload by silently refusing to close the window.
+	let unsaved: Unsaved | undefined;
+	onMount(() => {
+		const watch = (unsaved = watchUnsaved());
+		const ask = (e: BeforeUnloadEvent) => {
+			if (data.user && watch.pending()) e.preventDefault();
+		};
+		const desktop = 'miserlyDesktop' in window;
+		if (!desktop) window.addEventListener('beforeunload', ask);
+		return () => {
+			watch.stop();
+			window.removeEventListener('beforeunload', ask);
+		};
+	});
+	// A phone keeps the page for hours: its figures are read again when it comes back to the front.
+	onMount(() => refreshOnReturn(() => phone.current && !!data.user && !unsaved?.pending()));
+	keepPlace(() => phone.current);
+	onMount(() => ignoreHasty(() => phone.current));
+	// A phone that loses Miserly keeps the app: the page being opened waits, and says so (phone-reach).
+	onMount(() => phoneReach.watch(() => phone.current));
+	const wanted = $derived(navigating.to?.url.pathname ?? page.url.pathname);
+	const gone = $derived(phone.current && phoneReach.held.some((h) => h.path === wanted));
+	$effect(() => {
+		if (!gone) return;
+		const again = () => void (document.hidden || phoneReach.retry());
+		const t = setInterval(again, 4000);
+		window.addEventListener('online', again);
+		return () => {
+			clearInterval(t);
+			window.removeEventListener('online', again);
+		};
+	});
+	// Its pages' code is fetched ahead: the first tap doesn't wait for Wi-Fi, and one that finds no server
+	// still has a page to show.
+	const PAGES = ['/', '/accounts', '/accounts/x', '/sections/x', '/transactions', '/inbox', '/reports', '/search', '/categories', '/payees', '/settings', '/settings/members', '/settings/members/x', '/settings/rates', '/settings/import'];
+	$effect(() => {
+		if (!phone.current || !data.user) return;
+		const t = setTimeout(() => void Promise.all(PAGES.map((p) => preloadCode(p))).catch(() => {}), 1500);
+		return () => clearTimeout(t);
+	});
+	beforeNavigate((nav) => {
+		if (nav.type === 'popstate' && data.user && unsaved?.pending() && !confirm('Leave this page? What you typed is not saved.')) nav.cancel();
+	});
 
 	// F6 / Shift+F6 cycle focus title bar → sidebar → content, the order they sit on screen
 	// since chrome B put the title bar across the top (Outlook's order; F4); each region
@@ -199,8 +272,8 @@
 			t === 'black' ||
 			(t !== 'light' && (window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false));
 		(
-			window as unknown as { miserlyDesktop?: { setTitleBarTheme: (d: boolean, black: boolean) => void } }
-		).miserlyDesktop?.setTitleBarTheme(dark, t === 'black');
+			window as unknown as { miserlyDesktop?: { setTitleBarTheme: (d: boolean, black: boolean, system: boolean) => void } }
+		).miserlyDesktop?.setTitleBarTheme(dark, t === 'black', !t);
 	}
 	// A page that takes more than 300 ms shows a thin progress line at the top of the page panel
 	// (Fluent's indeterminate ProgressBar; Mercury and Teams do the same); a quick one shows nothing,
@@ -240,8 +313,10 @@
 	<!-- Chrome B (Windows 11's layers): one title bar across the window, the
 	     sidebar under it, both on one base (--base) with no rule between them; the page on its own
 	     layer, rounded top-left with a hairline edge. -->
-	<div class="flex h-screen flex-col overflow-hidden" style="background:var(--base)">
+	<div class="flex h-screen flex-col overflow-hidden phone:h-dvh" style="background:var(--base)">
+	<!-- A phone has its own two bars (the phone set); the CSS picks, so nothing flashes on load. -->
 	<TopBar />
+	<PhoneBar />
 	<!-- The pane opens and closes over one Fluent "fast" step (167 ms, decelerate) instead of
 	     jumping in one frame (C7.3); reduced motion makes it instant (app.css). -->
 	<div
@@ -255,13 +330,16 @@
 			baseCurrency={data.baseCurrency}
 		/>
 		<!-- col-start-2: the overlay pane leaves the grid, so pin the content column. -->
-		<div class="relative col-start-2 flex min-w-0 flex-col overflow-hidden rounded-tl-overlay border-l border-t border-border bg-background">
-			{#if slow}<div class="nav-progress" role="progressbar" aria-label="Loading"></div>{/if}
+		<div class="relative col-start-2 flex min-w-0 flex-col overflow-hidden rounded-tl-overlay border-l border-t border-border bg-background phone:rounded-none phone:border-0">
+			{#if slow && !gone}<div class="nav-progress" role="progressbar" aria-label="Loading"></div>{/if}
+			<!-- The phone's 16 px at the top is a block, not padding: a day's heading sticks below padding,
+			     with the rows showing above it. -->
 			<main
 				id="app-content"
 				use:fluentScroll
 				tabindex="-1"
-				class="relative min-w-0 flex-1 overflow-y-auto px-section pb-15 pt-section outline-none narrow:px-5"
+				inert={gone}
+				class="relative min-w-0 flex-1 overflow-y-auto px-section pb-15 scroll-pb-15 pt-section outline-none narrow:px-5 phone:px-4 phone:pt-0 phone:pb-6 phone:scroll-pb-0 phone:before:block phone:before:h-4 phone:before:content-['']"
 			>
 				{#if resetDay && !resetDismissed}
 					<StatusBar intent="info" autoDismiss={false} class="mb-4" ondismiss={dismissResetNotice}
@@ -270,8 +348,16 @@
 				{/if}
 				{@render children()}
 			</main>
+			<EditNotice />
+			{#if gone}
+				<div class="absolute inset-0 z-20 overflow-y-auto bg-background px-4 pt-4" role="alert">
+					<PhoneEmpty glyph={RotateCw} title="Can't reach Miserly" text="Check that this phone is on the same network as the computer Miserly runs on." action={{ label: phoneReach.trying ? 'Trying…' : 'Try again', run: () => void phoneReach.retry() }} />
+				</div>
+			{/if}
 		</div>
 	</div>
+	<PhoneNav />
+	{#if !phoneNotice.inSheet}<PhoneToast class="{phoneNotice.raised ? 'bottom-36' : 'bottom-19'} hidden phone:block" />{/if}
 	</div>
 {:else}
 	<!-- Signed-out screens (sign-in, setup, errors) and Change password (DECISIONS-S4 D7: the

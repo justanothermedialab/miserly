@@ -25,6 +25,8 @@ import { tick } from 'svelte';
 import { selectFromStart } from '$lib/utils';
 import { applyAction, deserialize } from '$app/forms';
 import { invalidate, invalidateAll } from '$app/navigation';
+import { postUndo } from '$lib/edit-notice.svelte';
+import type { EditUndo } from '$lib/undo-words';
 import type { PickHow } from '$lib/components/PickCombobox.svelte';
 
 export type CellField = 'date' | 'payee' | 'category' | 'notes' | 'outflow' | 'inflow' | 'target';
@@ -102,6 +104,8 @@ export interface CellEditorOptions<R extends GridRow> {
 	/** Patch the list from a save's answer (its rows); true when it did. The sidebar then reloads
 	 *  alone (`app:nav`); otherwise (a save that changed more, as a transfer re-paired) the page does. */
 	onSaved?: (data: Record<string, unknown> | undefined) => boolean;
+	/** A save changed a figure and can be undone (C4 RD10); `r` is the row as it was. */
+	onUndo?: (r: R, undo: EditUndo) => void;
 }
 
 /** After a save the list patched itself from: only the layout reloads (the sidebar, the Inbox
@@ -277,8 +281,10 @@ export class CellEditor<R extends GridRow> {
 			// replaced the page with an error page).
 			if (result.type === 'success') {
 				this.error = null;
-				if (this.o.onSaved?.(result.data)) await refreshNav();
-				else await invalidateAll();
+				const was = this.o.serverRow(id);
+				const undo = (result.data as { undo?: EditUndo | null } | undefined)?.undo;
+				if (undo && was) this.o.onUndo?.(was, undo);
+				await this.#took(result.data);
 			} else if (result.type === 'redirect') await applyAction(result);
 			else {
 				const d = (result.type === 'failure' ? result.data : undefined) as { errors?: Record<string, string>; message?: string } | undefined;
@@ -299,6 +305,19 @@ export class CellEditor<R extends GridRow> {
 				this.overlay = Object.keys(left).length ? { ...rest, [id]: left } : rest;
 			}
 		}
+	}
+
+	/** The list takes a save's answer in, or the page reloads. */
+	async #took(data: Record<string, unknown> | undefined) {
+		if (this.o.onSaved?.(data)) await refreshNav();
+		else await invalidateAll();
+	}
+
+	/** Put a save back, after any still on its way: null once done, else why not. */
+	undo(accountId: string, token: string): Promise<string | null> {
+		const run = this.#saving.then(() => postUndo(`/accounts/${accountId}?/undoEdit`, { token, ...this.o.post }, (d) => this.#took(d)));
+		this.#saving = run.then(() => {}).catch(() => {});
+		return run;
 	}
 
 	/** Save the open cell; returns whether a save was queued (the value changed). */
@@ -447,7 +466,17 @@ export type SortKey = 'date' | 'account' | 'payee' | 'category' | 'notes' | 'out
 export class RowSort {
 	key = $state<SortKey>('date');
 	asc = $state(false);
+	/** The order the rows were last shown in. */
+	#shown = $state.raw<{ readonly key: SortKey; readonly asc: boolean }>({ key: 'date', asc: false });
 
+	/** Newest first, the order rows load in: it needs no other row. */
+	get plain(): boolean {
+		return this.key === 'date' && !this.asc;
+	}
+	/** Remember the order on screen; call in an $effect with the `ready` that `apply` gets. */
+	keep(ready: boolean) {
+		if (ready) this.#shown = { key: this.key, asc: this.asc };
+	}
 	by(key: SortKey) {
 		if (this.key === key) this.asc = !this.asc;
 		else {
@@ -459,11 +488,13 @@ export class RowSort {
 	aria(key: SortKey): 'ascending' | 'descending' | 'none' {
 		return this.key === key ? (this.asc ? 'ascending' : 'descending') : 'none';
 	}
-	/** `rows` arrive newest first (date, sequence); text is what a row shows in a text column. */
-	apply<R extends GridRow>(rows: readonly R[], text: (r: R, key: SortKey) => string): R[] {
-		if (this.key === 'date') return this.asc ? [...rows].reverse() : [...rows];
-		const key = this.key;
-		const dir = this.asc ? 1 : -1;
+	/** `rows` arrive newest first (date, sequence); text is what a row shows in a text column.
+	 *  `ready` false: rows are still to come, so the order before the click stays until they are here
+	 *  (sorted without them, the first rows were the wrong ones). */
+	apply<R extends GridRow>(rows: readonly R[], text: (r: R, key: SortKey) => string, ready = true): R[] {
+		const { key, asc } = ready ? this : this.#shown;
+		if (key === 'date') return asc ? [...rows].reverse() : [...rows];
+		const dir = asc ? 1 : -1;
 		const amount = (r: R) => (key === 'outflow' ? -r.amountPaise : r.amountPaise);
 		return rows
 			.map((r, i) => ({ r, i }))

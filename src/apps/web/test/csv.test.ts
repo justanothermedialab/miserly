@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toCsv, rupees } from '$lib/register/csv';
+import { exportName, toCsv, rupees } from '$lib/register/csv';
 
 // ACTUAL-PARITY #10: the export opens in Excel as typed, and a payee can't become a formula.
 describe('CSV export', () => {
@@ -18,5 +18,9 @@ describe('CSV export', () => {
 			'2026-10-15,"Say ""hi""",',
 			''
 		]);
+	});
+	it('names a filtered file as one (B4)', () => {
+		expect(exportName('HDFC', '2026-12-23', false)).toBe('HDFC 2026-12-23.csv');
+		expect(exportName('HDFC', '2026-12-23', true)).toBe('HDFC filtered 2026-12-23.csv');
 	});
 });

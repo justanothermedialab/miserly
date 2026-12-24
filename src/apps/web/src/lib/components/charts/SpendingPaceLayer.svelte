@@ -9,6 +9,7 @@
 	import { Chart } from 'layerchart';
 	import { scaleLinear } from 'd3-scale';
 	import { useMoney } from '$lib/format-context';
+	import { chartFinger } from '$lib/chart-finger';
 	import ChartTip from './ChartTip.svelte';
 
 	let {
@@ -22,8 +23,8 @@
 	}: {
 		/** Cumulative spend, day 1…today. */
 		thisMonth: number[];
-		/** Cumulative spend, every day of last month. */
-		lastMonth: number[];
+		/** Cumulative spend, every day of last month; null when it has none (a first month). */
+		lastMonth: number[] | null;
 		thisLabel: string;
 		lastLabel: string;
 		/** Cumulative spend of the average month, every day of this month (S6); null for none. */
@@ -33,9 +34,9 @@
 	} = $props();
 	const m = useMoney();
 
-	const days = $derived(Math.max(lastMonth.length, thisMonth.length, 28));
+	const days = $derived(Math.max(lastMonth?.length ?? 30, thisMonth.length, 28));
 	const data = $derived(Array.from({ length: days }, (_, i) => ({ day: i + 1 })));
-	const top = $derived(Math.max(1, ...thisMonth, ...lastMonth, ...(average ?? [])));
+	const top = $derived(Math.max(1, ...thisMonth, ...(lastMonth ?? []), ...(average ?? [])));
 
 	// The day's figures under the pointer (ChartTip).
 	let width = $state(0);
@@ -46,7 +47,7 @@
 		const d = hover.day;
 		return [
 			{ label: thisLabel, value: d <= thisMonth.length ? m.money(thisMonth[d - 1] ?? 0) : 'Not yet', color: 'var(--chart-this)' },
-			{ label: lastLabel, value: m.money(at(lastMonth, d)) },
+			...(lastMonth ? [{ label: lastLabel, value: m.money(at(lastMonth, d)) }] : []),
 			...(average ? [{ label: averageLabel, value: m.money(at(average, d)) }] : [])
 		];
 	});
@@ -59,10 +60,10 @@
 <div class="pace">
 	<ul class="legend">
 		<li><span class="key this"></span>{thisLabel}</li>
-		<li><span class="key last"></span>{lastLabel}</li>
+		{#if lastMonth}<li><span class="key last"></span>{lastLabel}</li>{/if}
 		{#if average}<li><span class="key avg"></span>{averageLabel}</li>{/if}
 	</ul>
-	<div class="frame" style="height: {height}px" bind:clientWidth={width} role="presentation" onpointerleave={() => (hover = null)}>
+	<div class="frame" style="height: {height}px" bind:clientWidth={width} role="presentation" use:chartFinger={() => (hover = null)}>
 		<Chart
 			{data}
 			x="day"
@@ -95,7 +96,7 @@
 				{@const x = (d: number) => context.xScale(d) ?? 0}
 				{@const y = (v: number) => context.yScale(v) ?? 0}
 				{#if average}<path d={path(average, x, y)} class="avg-line" />{/if}
-				<path d={path(lastMonth, x, y)} class="last-line" />
+				{#if lastMonth}<path d={path(lastMonth, x, y)} class="last-line" />{/if}
 				<path d={path(thisMonth, x, y)} class="this-line" />
 				{#if hover}<line x1={x(hover.day)} x2={x(hover.day)} y1={0} y2={context.height} class="rule" />{/if}
 				{#each data as d (d.day)}

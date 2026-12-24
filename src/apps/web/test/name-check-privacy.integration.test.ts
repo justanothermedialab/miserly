@@ -80,7 +80,7 @@ describe('the name check stays inside what the actor sees', () => {
   it('a holder reopening a shared account named like a private open one gets no clash', async () => {
     getDb().db.update(schema.accounts).set({ name: 'Secret FD' }).where(eq(schema.accounts.id, closedSharedId)).run();
     const res = await run(actions.reopen, ev(bob, closedSharedId, {}));
-    expect(res).toEqual({ reopened: true });
+    expect(res).toEqual({ reopened: true, emptied: null });
   });
 
   it("the owner still can't give two of their open accounts of one type the same name", async () => {

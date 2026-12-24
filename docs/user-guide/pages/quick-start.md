@@ -14,7 +14,7 @@ open **Miserly** from the Start menu.
 
 Or from the portable zip:
 
-1. Right-click **Miserly-preview-26.12.0-portable.zip** and choose **Extract All**.
+1. Right-click **Miserly-preview-26.12.1-portable.zip** and choose **Extract All**.
 2. Open the extracted **Miserly** folder and double-click **Miserly.exe**.
 3. If Windows says **Windows protected your PC**, click **More info**, then **Run anyway**.
 
@@ -70,5 +70,5 @@ it's worth now. See [Accounts](accounts.md).
 - Add transactions as they happen.
 - When you check an investment's value, update it in Miserly. See
   [Investments](investments.md#updating-what-its-worth).
-- Back up now and then: close Miserly and copy `miserly.db` from the **data** folder next to
-  **Miserly.exe** somewhere safe. See [Your data](your-data.md).
+- Miserly makes a backup every day, on the same disk. Now and then, copy the newest one to a USB
+  stick or a cloud folder. See [Backups](your-data.md#backups).

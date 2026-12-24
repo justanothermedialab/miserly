@@ -11,7 +11,7 @@ import { createTV } from 'tailwind-variants';
 const twMergeConfig = {
 	extend: {
 		classGroups: {
-			'font-size': [{ text: ['caption', 'body', 'body-lg', 'subtitle', 'title', 'display'] }],
+			'font-size': [{ text: ['caption', 'body', 'body-lg', 'touch', 'subtitle', 'title', 'display', 'entry'] }],
 			rounded: [{ rounded: ['control', 'overlay'] }]
 		}
 	}

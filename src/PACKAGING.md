@@ -54,9 +54,10 @@ Actual Budget):
 - A Podman Quadlet unit (`/etc/containers/systemd/miserly.container`):
   `Environment=MISERLY_SETUP_CODE=off` under `[Container]`.
 
-All the data is in the `/data` volume. Back it up by copying the SQLite file out of the volume
-(with the container stopped, or the `-wal` file beside it as well); the app has no backup download
-yet.
+All the data is in the `/data` volume. Miserly copies the SQLite file to `/data/backups` once a day and
+keeps the last 10; copy that folder to another disk now and then (`docker compose cp
+miserly:/data/backups ./miserly-backups`). To copy `miserly.db` itself, stop the container first. The
+app has no backup download.
 
 ## Electron (desktop)
 
@@ -74,18 +75,9 @@ itself.
 Releases ship a portable zip, not an installer: `portable` runs `electron-builder --dir` and then
 `scripts/portable-zip.mjs`, which writes `Miserly-preview-<version>-portable.zip`. The build is not
 code signed, so Windows shows "Windows protected your PC" the first time (More info, then Run
-anyway). `better-sqlite3` is a native addon and is rebuilt for Electron during the build;
-`@node-rs/argon2` uses N-API and needs no rebuild. The server ships as `extraResources` (outside
-the asar), so its native `.node` files load without an asar-unpack step.
-
-> **Build the desktop app in CI or a separate checkout, not your everyday workspace.**
-> `@electron/rebuild` rebuilds `better-sqlite3` where it lives, and pnpm links it from a shared
-> store, so a `portable` or `prepare:server` run in your workspace switches that shared copy to
-> Electron's ABI and breaks the web package's tests, dev server and Docker build (a
-> `NODE_MODULE_VERSION` mismatch). A fresh store (CI, or a throwaway clone) isn't shared, so the
-> rebuild stays contained. If you ran it by accident, restore it with
-> `pnpm --filter better-sqlite3 exec prebuild-install -r node`. Running the app with `start` is
-> fine anywhere; only the packaged build has this constraint.
+anyway). The two native packages, `better-sqlite3` and `@node-rs/argon2`, use N-API: the same binary
+runs in Node and in Electron, so nothing is rebuilt for Electron. The server ships as
+`extraResources` (outside the asar), so its native `.node` files load without an asar-unpack step.
 
 ## Not yet
 

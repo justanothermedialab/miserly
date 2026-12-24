@@ -12,6 +12,7 @@
 	import { curveLinear, curveStepAfter } from 'd3-shape';
 	import { useMoney } from '$lib/format-context';
 	import { toneClass } from '$lib/format';
+	import { chartFinger } from '$lib/chart-finger';
 	import ChartTip from './ChartTip.svelte';
 
 	interface Point {
@@ -54,7 +55,7 @@
 	const money = (paise: number) => m.money(paise, { currency });
 </script>
 
-<div class="vi" role="presentation" onpointerleave={() => (hover = null)}>
+<div class="vi" role="presentation" use:chartFinger={() => (hover = null)}>
 	<ul class="legend">
 		<li><span class="key value"></span>Value</li>
 		<li><span class="key invested"></span>Invested</li>

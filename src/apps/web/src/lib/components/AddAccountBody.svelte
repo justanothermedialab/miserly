@@ -11,7 +11,7 @@
 	import { enhance } from '$app/forms';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { currencySymbol, SUPPORTED_CURRENCIES } from '$lib/currencies';
-	import { FOLDED_GROUPS, creatableProfiles, profileEntries, profilesByGroup } from '$lib/modules';
+	import { FOLDED_GROUPS, creatableProfiles, nameExample, profileEntries, profilesByGroup } from '$lib/modules';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import { focusFirstInvalid, followOtherResult } from '$lib/forms';
@@ -152,10 +152,10 @@
 					}
 				};
 			}}
-			class="flex gap-6"
+			class="flex gap-6 phone:flex-col phone:gap-4"
 		>
 			<!-- The types (F1 RD12: the list on the left), in two columns (S1 RD14). -->
-			<div class="flex w-[25rem] flex-none gap-3" role="group" aria-labelledby="acc-type-label">
+			<div class="flex w-[25rem] flex-none gap-3 phone:w-full" role="group" aria-labelledby="acc-type-label">
 				<span id="acc-type-label" class="sr-only">What to track</span>
 				{#each columns as col, ci (ci)}
 					<div class="flex min-w-0 flex-1 flex-col gap-3">
@@ -169,7 +169,7 @@
 										type="button"
 										aria-expanded={shown}
 										onclick={() => (unfolded = { ...unfolded, [grp.group]: !shown })}
-										class="flex h-8 w-full items-center gap-1 rounded-control px-1 text-left hover:bg-control-hover"
+										class="flex h-8 w-full items-center gap-1 rounded-control px-1 text-left hover:bg-control-hover phone:h-11"
 									>
 										{#if shown}<ChevronDown class="size-4 flex-none text-text-muted" aria-hidden="true" />{:else}<ChevronRight
 												class="size-4 flex-none text-text-muted"
@@ -186,7 +186,7 @@
 										type="button"
 										onclick={() => pickEntry(e.key)}
 										aria-pressed={selectedKey === e.key}
-										class="flex h-8 w-full items-center rounded-control px-2 text-left text-body {selectedKey === e.key
+										class="flex h-8 w-full items-center rounded-control px-2 text-left text-body phone:h-11 {selectedKey === e.key
 											? 'bg-control-hover font-semibold'
 											: 'hover:bg-control-hover'}">{e.label}</button
 									>
@@ -206,7 +206,7 @@
 				{#if profile}<p class="text-caption text-text-muted">{profile.description}</p>{/if}
 				<div class={fieldCls}>
 					<label for="acc-name" class={labelCls}>Name</label>
-					<Input id="acc-name" name="name" required maxlength={TEXT_LIMITS.name} bind:ref={nameInput} placeholder="e.g. HDFC savings" class="w-full" {...inv('name')} />
+					<Input id="acc-name" name="name" required maxlength={TEXT_LIMITS.name} bind:ref={nameInput} placeholder={nameExample(entry?.type ?? 'bank', entry?.label)} class="w-full" {...inv('name')} />
 					{#if errors.name}<span id="err-name" class={errCls}>{errors.name}</span>{/if}
 				</div>
 				<div class="grid grid-cols-2 gap-3">

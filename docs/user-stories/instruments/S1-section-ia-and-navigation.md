@@ -197,7 +197,7 @@ It must honour locked decisions:
     subtotal and subtotals to the net worth.
 11. **Categories and Payees are back at the pane's foot** as places (2026-10-20; reverses
     RD8's 2026-10-10 move into the account menu). The account menu moved to the title bar's top
-    right (Change password, Switch account, Sign out); Settings is in the "…" menu beside it.
+    right (Change password, Switch member, Sign out); Settings is in the "…" menu beside it.
 12. **A narrow window's pane is the same sidebar, opened over the title bar** (2026-10-27,
     picked from mocked options): below 1,100 px the
     sidebar is a 48 px icon rail; its menu button opens the full pane over the page for the window's

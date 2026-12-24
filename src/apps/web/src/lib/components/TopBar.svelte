@@ -89,7 +89,7 @@
 	id="app-topbar"
 	tabindex="-1"
 	data-region
-	class="app-titlebar z-20 grid min-w-0 shrink-0 items-center gap-3 outline-none"
+	class="app-titlebar z-20 grid phone:hidden min-w-0 shrink-0 items-center gap-3 outline-none"
 	style="height:var(--topbar-h);grid-template-columns:minmax(14rem,1fr) minmax(2rem,clamp(25rem,36vw,36rem)) minmax(min-content,1fr)"
 >
 	<div class="flex h-full min-w-0 items-center">

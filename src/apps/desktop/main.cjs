@@ -14,16 +14,18 @@
  * from it, then import.
  * ============================================================================
  */
-const { app, BrowserWindow, Menu, nativeTheme, ipcMain, screen, session, shell, systemPreferences } = require('electron');
+const { app, BrowserWindow, dialog, Menu, nativeTheme, ipcMain, screen, session, shell, systemPreferences } = require('electron');
 const windowState = require('./window-state.cjs');
 const net = require('node:net');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-// Native Windows 11 scrollbars. Chromium 130 ships them behind features: the overlay
-// bar is a thin line that widens to a full bar with arrows when the pointer is on it. When
-// Windows' "Always show scrollbars" is on (DynamicScrollbars = 0) use the always-visible
-// Fluent bar instead. Must be set before the app is ready. The two main app panes draw a
+// Native Windows 11 scrollbars. Chromium draws the Fluent bar on Windows by itself; the overlay
+// one, a thin line that widens to a full bar with arrows when the pointer is on it, is still
+// behind a feature. When Windows' "Always show scrollbars" is on (DynamicScrollbars = 0) keep the
+// always-visible bar. The feature's name changes between Chromium versions, and a name it doesn't
+// know is ignored without a word: check the bars on every Electron major. Must be set before the
+// app is ready; applyScrollbars() then makes Chromium read it. The two main app panes draw a
 // WinUI-style bar of their own (lib/fluent-scroll.ts); the renderer learns the setting via
 // the --miserly-always-scrollbars argument (preload.cjs) and then leaves the native bar.
 let alwaysShow = false;
@@ -38,11 +40,23 @@ if (process.platform === 'win32') {
   } catch {
     // Value absent = Windows default (auto-hide).
   }
-  app.commandLine.appendSwitch(
-    'enable-features',
-    alwaysShow ? 'FluentScrollbar' : 'FluentScrollbar,FluentOverlayScrollbar',
-  );
+  if (!alwaysShow) app.commandLine.appendSwitch('enable-features', 'OverlayScrollbar:mode/overlay');
 }
+
+/** Chromium picks the scrollbar kind before this file runs and again only when the theme changes, so
+ *  the switch above does nothing by itself: change the theme source and put it back, before the first
+ *  window. */
+function applyScrollbars() {
+  if (process.platform !== 'win32' || alwaysShow) return;
+  const source = nativeTheme.themeSource;
+  nativeTheme.themeSource = nativeTheme.shouldUseDarkColors ? 'light' : 'dark';
+  nativeTheme.themeSource = source;
+}
+
+// Chromium starts a hidden window's page at background priority, and this window is hidden until the
+// splash has painted: with the processor busy elsewhere the splash took 1 to 9 s to load, or longer
+// (Electron 45, measured; under 1 s with this). The page is the whole app, so it keeps normal priority.
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
 
 // Portable copy ("portable for now"): when a `data` folder sits beside
 // Miserly.exe, everything the app keeps (the database, window state, the browser profile) lives
@@ -136,9 +150,9 @@ async function stablePort() {
 
 /** The person's Windows accent colour as #rrggbb (the "Windows accent" choice), or null. Windows
  *  keeps the accent's eight shades in Explorer\Accent\AccentPalette (RGBA each; the fourth is the
- *  accent itself, Settings' "Accent colour"). Electron 33's getAccentColor() returned the translucent
- *  glass colourisation instead (a translucent grey where the accent was #0078d4), so it is only the
- *  fallback. */
+ *  accent itself, Settings' "Accent colour"). Electron's getAccentColor() gave the translucent glass
+ *  colourisation until 37 (a grey where the accent was #0078d4); 45's is right here, but the palette
+ *  is Windows' own record, so it stays first. */
 /** Is the Windows taskbar light? (Settings > Personalisation > Colours: "Choose your default
  *  Windows mode", which can differ from the apps' mode.) */
 function taskbarIsLight() {
@@ -252,12 +266,15 @@ let windowActive = true;
 // rect must grow with it, or they sit high in a taller bar. Windows draws the
 // glyphs at its own size; only their backplates follow.
 let appZoom = 1;
+// Under 600 px of page the app has its phone layout (lib/phone.ts), whose bar keeps Search and the dots
+// where Windows puts its buttons, so there they get a strip of their own above it, 32 px high as a plain
+// caption; the page reads its height back (--caption-h in app.css). 900 px at 175 % is that already.
+const PHONE_W = 600;
+let windowWidth = PHONE_W;
+const captionHeight = () => Math.round((windowWidth / appZoom < PHONE_W ? 32 : 48) * appZoom);
 function overlayFor(isDark, active = windowActive) {
-  const height = Math.round(48 * appZoom);
+  const height = captionHeight();
   if (isDark) return { color: 'rgba(0,0,0,0)', symbolColor: active ? '#ece8df' : '#8a857c', height };
-  // Transparent WHITE in Light: Electron tints min / max on hover with a colour readable on `color`,
-  // ignoring its alpha, so transparent black gave a white tint, invisible on the light bar (owner,
-  // no hover on minimise or maximise). White gives Windows' dark 10 % tint.
   return { color: 'rgba(255,255,255,0)', symbolColor: active ? '#1c1813' : '#9a958c', height };
 }
 /** The window's ground before the page paints: the app's --bg in its theme. */
@@ -301,7 +318,7 @@ function contextMenuFor(wc, params) {
   return items.length ? Menu.buildFromTemplate(items) : null;
 }
 
-const MIN_W = 900; // below this the 48px rail + register still fit without clipping (B7)
+const MIN_W = 360; // a phone's width: under 600 the page has its phone layout
 const MIN_H = 600;
 
 // The app's grounds (--bg in app.css) and the mark's gold per theme (the launch page's pair).
@@ -396,6 +413,7 @@ function createWindow(cookieTheme) {
   // screen with no frame yet. It is therefore created fully transparent (a layered window at
   // opacity 0) and turned opaque only once a frame has been drawn where it really is.
   const left = Math.min(...screen.getAllDisplays().map((d) => d.bounds.x));
+  windowWidth = startBounds.width;
   mainWindow = new BrowserWindow({
     ...startBounds,
     ...(offscreen ? { x: left - startBounds.width - 200, y: startBounds.y } : {}),
@@ -425,11 +443,12 @@ function createWindow(cookieTheme) {
       additionalArguments: alwaysShow ? ['--miserly-always-scrollbars'] : [],
     },
   });
-  saveState = windowState.track(mainWindow, app.getPath('userData'), {
+  const { save, place } = windowState.track(mainWindow, app.getPath('userData'), {
     normal: saved.maximized ? saved.bounds : null,
     dark: () => appDark,
     black: () => appBlack,
   });
+  saveState = save;
   taskbarIcon(mainWindow);
   // A link that opens a new window (About's Licence and Third-party notices, the User guide) goes
   // to the person's browser. Electron's default would open a bare app window that inherits this
@@ -450,6 +469,7 @@ function createWindow(cookieTheme) {
     if (shown || mainWindow.isDestroyed()) return;
     shown = true;
     if (!offscreen) {
+      place(startBounds);
       if (saved.maximized) mainWindow.maximize();
       mainWindow.show();
       return;
@@ -460,7 +480,7 @@ function createWindow(cookieTheme) {
     };
     const onScreen = () => {
       if (mainWindow.isDestroyed()) return;
-      mainWindow.setBounds(startBounds);
+      place(startBounds);
       if (saved.maximized) mainWindow.maximize(); // same rectangle: nothing visible changes
       mainWindow.focus();
       // A frame drawn on screen (two animation frames now it's there), then opaque; 400 ms caps it.
@@ -524,12 +544,19 @@ function createWindow(cookieTheme) {
     if (!wc.isDestroyed()) wc.send('miserly:window-active', active);
     if (!isMac && !mainWindow.isDestroyed()) mainWindow.setTitleBarOverlay(overlayColors());
   };
+  // Made narrower or wider than the phone layout's width: the OS buttons' strip changes with it.
+  mainWindow.on('resize', () => {
+    const was = captionHeight();
+    windowWidth = mainWindow.getContentBounds().width;
+    if (!isMac && captionHeight() !== was) mainWindow.setTitleBarOverlay(overlayColors());
+  });
   mainWindow.on('focus', () => sendActive(true));
   mainWindow.on('blur', () => sendActive(false));
   // Chromium restores the page's zoom per host on a relaunch, so read it on each load and size the
   // OS buttons' rect to it (sendActive sets the overlay); zoomStep keeps it current after that.
   wc.on('did-finish-load', () => {
     if (!wc.isDestroyed()) appZoom = wc.getZoomFactor();
+    if (!mainWindow.isDestroyed()) windowWidth = mainWindow.getContentBounds().width;
     sendActive(mainWindow.isFocused());
   });
   mainWindow.on('closed', () => {
@@ -550,6 +577,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
+    applyScrollbars();
     // Drop the default File/Edit/View menu (the boilerplate that reads "generic
     // Electron"). macOS keeps its menu bar — a Mac app with no menu is worse UX.
     if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
@@ -559,9 +587,13 @@ if (!app.requestSingleInstanceLock()) {
     // so a light app on a dark OS (or vice-versa) never shows a mismatched strip. Pure
     // progressive enhancement: if the preload bridge is ever absent, the OS still draws
     // the buttons in the nativeTheme colours set at window creation.
-    ipcMain.on('miserly:titlebar-theme', (_e, isDark, isBlack) => {
+    // Electron tints minimise and maximise on hover for its own theme, Windows' unless told: Light on
+    // a dark Windows got a white tint on the light bar, and no hover to see. So it's told the app's,
+    // or to follow Windows when the app does.
+    ipcMain.on('miserly:titlebar-theme', (_e, isDark, isBlack, followsWindows) => {
       appDark = !!isDark;
       appBlack = !!isDark && !!isBlack;
+      nativeTheme.themeSource = followsWindows ? 'system' : appDark ? 'dark' : 'light';
       if (mainWindow) mainWindow.setBackgroundColor(groundFor(appDark));
       if (mainWindow && process.platform !== 'darwin') {
         mainWindow.setTitleBarOverlay(overlayColors());
@@ -592,6 +624,8 @@ if (!app.requestSingleInstanceLock()) {
       url = await startServer();
     } catch (err) {
       console.error('[miserly] failed to start embedded server:', err);
+      // Say why: the splash used to close with no word (a newer version's data file, a failed update).
+      dialog.showErrorBox("Miserly can't open", err instanceof Error ? err.message : String(err));
       app.quit();
       return;
     }

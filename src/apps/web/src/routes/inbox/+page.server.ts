@@ -9,7 +9,9 @@ import type { Actions, PageServerLoad } from './$types';
 import { getDb } from '$lib/server/db/instance';
 import { inboxTransactions, inboxPage, inboxSummary, bulkUpdate, InvalidCategoryError } from '$lib/server/transactions';
 import { listCategoryTree } from '$lib/server/categories';
-import { cursorText } from '$lib/server/dashboard';
+import { cursorText } from '$lib/server/feed-order';
+import { today, formatDate } from '@miserly/core';
+import { appClock } from '$lib/server/clock';
 import { firstPageSize } from '$lib/list-pages';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
@@ -28,6 +30,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		next: page.next ? cursorText(page.next) : null,
 		total: summary.total,
 		suggested: summary.suggested,
+		todayIso: formatDate(today(appClock())),
 		categoryGroups: groups.map((g) => ({
 			id: g.id,
 			name: g.name,

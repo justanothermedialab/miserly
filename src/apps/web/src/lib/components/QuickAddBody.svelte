@@ -23,9 +23,12 @@
 	import { useMoney } from '$lib/format-context';
 	import { MODULE_PROFILES, moduleProfile, sectionLabel } from '$lib/modules';
 	import { openAddAccount } from '$lib/add-account';
-	import { rememberedTransferCategory, transferOptions, transferTargetOf } from '$lib/transfer-targets';
+	import { startAfter, startNote } from '$lib/start-date';
+	import { keyedAmount, type AddDraft } from '$lib/add-draft';
+	import { isLiability, lastAccount, readLast, rememberAccount } from '$lib/last-account';
+	import { TRANSFER_PREFIX, rememberedTransferCategory, transferOptions, transferTargetOf } from '$lib/transfer-targets';
 
-	interface Account { id: string; name: string; label: string; listLabel?: string; type: string; currency: string }
+	interface Account { id: string; name: string; label: string; listLabel?: string; type: string; currency: string; openingDate?: string | null }
 	interface Group { id: string; name: string; categories: { id: string; name: string }[] }
 	interface Payee { id: string; displayName: string; nameNormalized: string; rememberedCategoryId: string | null }
 
@@ -38,13 +41,10 @@
 		categoryGroups,
 		payees,
 		transferCategories,
-		request
-	}: { accounts: Account[]; categoryGroups: Group[]; payees: Payee[]; transferCategories: Record<string, string>; request: QuickAddRequest | null } = $props();
+		request,
+		carried = null
+	}: { accounts: Account[]; categoryGroups: Group[]; payees: Payee[]; transferCategories: Record<string, string>; request: QuickAddRequest | null; /** What was in the phone's Add when the window became this wide. */ carried?: AddDraft | null } = $props();
 
-	// C2 RD6: the default account is the one last used for this kind of entry.
-	type EntryKind = 'out' | 'in' | 'transfer';
-	const LAST_ACCOUNT_KEY = 'miserly:lastAccount'; // the old key: one account for every kind
-	const lastKey = (kind: EntryKind) => `${LAST_ACCOUNT_KEY}:${kind}`;
 	const m = useMoney();
 
 	// Accounts grouped by section, in the sidebar's order (S1 RD7).
@@ -141,43 +141,13 @@
 		new Map(payees.map((p) => [p.nameNormalized, p.rememberedCategoryId]))
 	);
 
-	function readLast(key: string): string | null {
-		try {
-			return localStorage.getItem(key);
-		} catch {
-			return null;
-		}
-	}
-	/** The account last used for `kind`, else the first bank account; never a holding for an expense. */
-	function lastAccount(kind: EntryKind): string {
-		const fits = (a: Account) => kind !== 'out' || moduleProfile(a.type)?.sectionShape !== 'holding';
-		for (const key of [lastKey(kind), ...(kind === 'out' ? [LAST_ACCOUNT_KEY] : [])]) {
-			const saved = readLast(key);
-			const hit = saved ? accounts.find((a) => a.id === saved) : undefined;
-			if (hit && fits(hit)) return hit.id;
-		}
-		// First use: a bank account in the base currency before a foreign one (it opened on US Checking).
-		return (
-			accounts.find((a) => a.type === 'bank' && a.currency === page.data.baseCurrency) ??
-			accounts.find((a) => a.type === 'bank') ??
-			accounts.find(fits) ??
-			accounts[0]
-		)?.id ?? '';
-	}
-	function rememberAccount(kind: EntryKind, id: string) {
-		try {
-			localStorage.setItem(lastKey(kind), id);
-		} catch {
-			// Storage unavailable: the default falls back to the first bank account.
-		}
-	}
 	// The "Add another" confirmation: what the last save recorded.
 	let savedNote = $state<{ text: string; seq: number } | null>(null);
 
-	async function openTransaction() {
+	async function openTransaction(from: AddDraft | null = null) {
 		errors = {};
 		savedNote = null;
-		account = lastAccount('out');
+		account = lastAccount(accounts, 'out', page.data.baseCurrency);
 		date = today();
 		payee = '';
 		payeeAccount = '';
@@ -186,6 +156,13 @@
 		deposit = '';
 		received = '';
 		notes = '';
+		moveStart = false;
+		if (from) {
+			const to = accounts.find((a) => a.id === from.toId);
+			[account, date, category, received, notes] = [from.accountId || account, from.date, from.category, from.received, from.notes];
+			[withdrawal, deposit] = from.out ? [from.amount, ''] : ['', from.amount];
+			[payee, payeeAccount] = to ? [TRANSFER_PREFIX + to.label, to.id] : [from.payee, ''];
+		}
 		overlay = 'transaction';
 		await tick();
 		firstField?.focus();
@@ -194,7 +171,7 @@
 	async function openTransfer() {
 		errors = {};
 		savedNote = null;
-		fromId = lastAccount('transfer');
+		fromId = lastAccount(accounts, 'transfer', page.data.baseCurrency);
 		toId = ''; // No guessed destination — the user picks it
 		tAmount = '';
 		tNotes = '';
@@ -211,6 +188,28 @@
 	function close() {
 		overlay = null;
 		savedNote = null;
+	}
+	/** What is typed, for the phone's Add when the window is made that narrow; null when the form isn't open. */
+	export function typed(): AddDraft | null {
+		if (overlay === null || submitting) return null;
+		const rest = { rate: '', byRate: false };
+		if (overlay === 'transfer') {
+			const there = fxLegs && fxLegs.received > 0 ? fxLegs.received.toFixed(2) : '';
+			return { amount: keyedAmount(tAmount), out: true, accountId: fromId, payee: '', toId, category: tCategory, ownCategory: tCategory !== '', date, notes: tNotes, received: there, ...rest };
+		}
+		return {
+			amount: keyedAmount(direction === 'out' ? withdrawal : deposit),
+			out: direction === 'out',
+			accountId: account,
+			payee: transferTarget ? '' : payee,
+			toId: transferTarget?.id ?? '',
+			category,
+			ownCategory: category !== '',
+			date,
+			notes,
+			received: keyedAmount(received),
+			...rest
+		};
 	}
 
 
@@ -240,7 +239,7 @@
 		const r = request;
 		if (!r) return;
 		untrack(() => {
-			if (r.kind === 'transaction') void openTransaction();
+			if (r.kind === 'transaction') void openTransaction(carried);
 			else if (r.kind === 'transfer') void openTransfer();
 			else if (r.kind === 'close') {
 				close();
@@ -353,15 +352,17 @@
 	// A transfer with no category is still a transfer, not uncategorised spending (item 2.5).
 	const transferCategoryOptions = $derived([{ value: '', label: 'No category' }, ...categoryOptions.slice(1)]);
 	// The register's column words: a card or a loan says Charge and Payment.
-	const LIABILITY = new Set(['creditCard', 'loan', 'otherLiability']);
 	const txAcct = $derived(accounts.find((a) => a.id === account));
-	const outLabel = $derived(LIABILITY.has(txAcct?.type ?? '') ? 'Charge' : 'Withdrawal');
-	const inLabel = $derived(LIABILITY.has(txAcct?.type ?? '') ? 'Payment' : 'Deposit');
+	const outLabel = $derived(isLiability(txAcct?.type) ? 'Charge' : 'Withdrawal');
+	const inLabel = $derived(isLiability(txAcct?.type) ? 'Payment' : 'Deposit');
 	// "Transfer → <account>" in Payee, after the payees (Actual's list), every account but this one,
 	// under a heading per section, each line posting its account's id.
 	const quickPayeeOptions = $derived([...payeeNames, ...transferOptions(accounts.filter((a) => a.id !== account))]);
 	const transferTarget = $derived(transferTargetOf(accounts.filter((a) => a.id !== account), payee, payeeAccount));
 	const transferTakesCategoryHere = $derived(!!transferTarget && isSpendingAcct(txAcct) !== isSpendingAcct(transferTarget));
+	// Dated before the account's start: said under Date, with a tick that moves the start (F1 RD26).
+	const early = $derived(startNote(date, startAfter(date, [txAcct, transferTarget ? accounts.find((a) => a.id === transferTarget.id) : undefined])));
+	let moveStart = $state(false);
 	const fxTarget = $derived(transferTarget && txAcct && transferTarget.currency !== txAcct.currency ? transferTarget : null);
 </script>
 
@@ -406,6 +407,12 @@
 						Date
 						<DateField name="date" bind:value={date} required class="w-full" />
 					</label>
+					{#if early}
+						<div class="-mt-2 mb-3 flex flex-col gap-1.5 text-caption text-text-muted" role="status">
+							<span>{early.text}</span>
+							<label class="flex items-center gap-2 text-body text-text"><input type="checkbox" name="moveStart" value="1" bind:checked={moveStart} class="size-4 cursor-pointer accent-brand" /> {early.move}</label>
+						</div>
+					{/if}
 
 					<label class={labelCls}>
 						Payee

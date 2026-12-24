@@ -201,7 +201,7 @@ We ship **only categories** — no limits, no envelopes.
 
 8. **A catch-all "Other" in every group** (2026-11-05).
    The starter set ends each group with "Other"
-   (Income, Essentials, Lifestyle, Health & Insurance, Cash, Investments); the system Adjustments
+   (Income, Essentials, Lifestyle, Health and insurance, Cash, Investments); the system Adjustments
    group keeps only Balance adjustment. Migration 0011 adds it once to every live group of an
    existing file that has none, at the end; nothing else changes. A group made later starts empty.
    The picker shows group headings, so the "Other"s are told apart there; a register cell shows the

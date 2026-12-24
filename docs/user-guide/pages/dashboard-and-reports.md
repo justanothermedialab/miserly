@@ -35,7 +35,8 @@ including This month, Last month, All time and **Custom range** for any two date
 
 - Spending: spending by month, split by category, and a table of each category by month with
   its average, share and total. **By payee** shows the same spending by payee instead. Click a
-  bar or a figure in the table to list the transactions behind it.
+  bar or a figure in the table to list the transactions behind it. The monthly average leaves out
+  the current month, as it isn't finished.
 - Income and spending: money in against money out, month by month, with a table below. Saved
   is the share of income you didn't spend. If you moved money into investments in the period,
   Net invested shows how much.

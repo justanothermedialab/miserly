@@ -69,8 +69,8 @@ grouped overview that links into them.
 - [ ] Number formatting respects the app-wide multi-format preference.
 
 ## Validation rules
-- **Recent activity ordering:** by `(date, sequence)` desc (C1 ordering), so it matches register order
-  and is stable.
+- **Recent activity ordering:** newest day first, and within a day what was added last first; one
+  account's rows always in its register's order (RD10). Stable.
 - **Recent activity scope:** all open accounts **in the viewer's visible set** (spending + holding);
   transfers appear once per side or as a single labelled transfer entry — define (see Resolved decisions).
 - **Account summary inclusion:** open accounts **in the viewer's visible set** only; grouped by
@@ -92,7 +92,7 @@ grouped overview that links into them.
 ## Failure cases
 - **Dashboard balance ≠ register/D1 balance:** impossible by construction (shared derived
   computation); divergence is P0.
-- **Recent activity order differs from the register:** defect — both sort by `(date, sequence)`.
+- **Recent activity shows one account's rows in another order than its register:** defect (RD10).
 - **A transfer double-counted** as two separate spending-looking rows in the feed: avoid (label/merge
   per the Open-Q decision).
 - **Tapping a row lands on the wrong transaction/account:** navigation must target the exact row.
@@ -113,7 +113,7 @@ grouped overview that links into them.
 ## Operational considerations
 - **Shared balance computation** with D1/D2/D3 (one source of truth) for all summary balances and
   subtotals.
-- **Recent activity query:** latest N transactions across accounts by `(date, sequence)` desc; cheap;
+- **Recent activity query:** latest N transactions across accounts, in RD10's order; cheap;
   read-only.
 - **Navigation contracts:** rows/cards carry stable references (account id, transaction id) to deep-
   link into registers/sections.
@@ -158,6 +158,16 @@ grouped overview that links into them.
    both in a sidebar and on the home screen. Recent activity and the headline's
    change line already explain what moved this month. A by-section table with each section's change
    was mocked and is not built.
+
+**Amendment (2026-12-23):**
+
+10. **Within a day, what was added last is first, across accounts.** `sequence` counts within one
+    account's day, so between accounts it says nothing: an expense just added on one account stood
+    below another's five and looked unsaved. A list over several accounts (Recent activity, All
+    transactions, To categorize, a report's transactions) now goes by day, then by when a row was
+    added. One account's rows never leave its register's order, also where they were moved by hand: a
+    row counts as added when it, or any row before it in its account's day, was added last. Registers
+    and every balance still go by `(date, sequence)` alone.
 
 ## Circle addendum (Epic 8 · multi-user)
 

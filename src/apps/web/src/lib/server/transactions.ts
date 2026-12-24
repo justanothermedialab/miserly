@@ -50,6 +50,7 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { today, formatDate, parseDate, hasModule, getModule } from '@miserly/core';
 import { appClock } from './clock';
+import type { FeedCursor } from './feed-order';
 import * as schema from './db/schema';
 import type { Db } from './db/client';
 import { accountBalance } from './db/balances';
@@ -442,6 +443,8 @@ export interface RegisterRow {
   readonly counterpartAccountName: string | null;
   /** The other account's id, when the viewer can see it (the ⇆ icon jumps there). */
   readonly counterpartAccountId: string | null;
+  /** The other account is closed, so nothing about the transfer changes. */
+  readonly counterpartClosed: boolean;
   /** For a CROSS-CURRENCY transfer row (MC2): the counterpart account's native
    *  currency + its own leg amount — display-only, so the register can show
    *  "both native legs clearly" without recomputing anything (MC3 AC). Null for
@@ -658,8 +661,11 @@ export async function registerView(
          CASE WHEN t.transfer_partner_id IS NULL OR ca.id IS NOT NULL THEN t.fx_scale END       AS fxScale,
          ${listedNoteSql('t.notes')} AS notes,
          t.entered_by          AS enteredBy,
-         eb.username           AS enteredByUsername,
-         eb.display_name       AS enteredByName,
+         -- With the other half hidden these name it ("From Alice"): never the viewer to themself.
+         CASE WHEN t.transfer_partner_id IS NOT NULL AND ca.id IS NULL AND t.entered_by = @viewer
+              THEN NULL ELSE eb.username END     AS enteredByUsername,
+         CASE WHEN t.transfer_partner_id IS NOT NULL AND ca.id IS NULL AND t.entered_by = @viewer
+              THEN NULL ELSE eb.display_name END AS enteredByName,
          CASE WHEN t.transfer_partner_id IS NOT NULL AND ca.id IS NULL THEN (
            SELECT lu.display_name FROM transactions lp
            JOIN accounts la ON la.id = lp.account_id
@@ -679,7 +685,7 @@ export async function registerView(
        LEFT JOIN users cou    ON cou.id = ca.owner_id
        ORDER BY t.date ASC, t.sequence ASC`,
     )
-    .all({ accountId, viewer: userId, ...vParams, ...heldParams, ...pageParams }) as (Omit<RegisterRow, 'takesCategory'> & {
+    .all({ accountId, viewer: userId, ...vParams, ...heldParams, ...pageParams }) as (Omit<RegisterRow, 'takesCategory' | 'counterpartClosed'> & {
       accountType: string;
       counterpartAccountType: string | null;
       counterpartOwnerId: string | null;
@@ -700,6 +706,7 @@ export async function registerView(
             userId,
             sameName,
           ),
+    counterpartClosed: counterpartStatus === 'closed',
     takesCategory:
       r.transferPartnerId === null
         ? r.kind === 'ordinary'
@@ -1864,9 +1871,20 @@ export async function reorderWithinDate(
 }
 
 export type BulkAction =
-  | { readonly kind: 'setCategory'; readonly categoryId: string | null }
+  | {
+      readonly kind: 'setCategory';
+      readonly categoryId: string | null;
+      /** An Undo puts back a category that was there, even one hidden since (`restoreCategories` checks it). */
+      readonly restoring?: boolean;
+    }
   | { readonly kind: 'setNotes'; readonly notes: string | null }
   | { readonly kind: 'delete' };
+
+/** A row a Set category changed, and the category it had (null: none), for its Undo. */
+export interface CategoryBefore {
+  readonly id: string;
+  readonly categoryId: string | null;
+}
 
 /**
  * Apply a bulk action to many transactions ATOMICALLY (all-or-nothing — never a
@@ -1875,20 +1893,21 @@ export type BulkAction =
  * a transfer that takes a category gets it on its spending-side leg; any other transfer (and
  * one whose other half the actor can't write, S19) is skipped and counted so the UI can report it. Returns how many rows were affected and how many were skipped,
  * and — for a delete — the ids it tombstoned, so the UI can offer Undo
- * (`restoreTransactions`).
+ * (`restoreTransactions`). A Set category returns each changed row's category before it, for
+ * `restoreCategories`.
  */
 export async function bulkUpdate(
   database: Db,
   actor: { readonly userId: string },
   ids: readonly string[],
   action: BulkAction,
-): Promise<{ affected: number; skippedTransfers: number; skippedHidden: number; deletedIds: string[] }> {
+): Promise<{ affected: number; skippedTransfers: number; skippedHidden: number; deletedIds: string[]; previous: CategoryBefore[] }> {
   const { db } = database;
   const unique = [...new Set(ids)];
-  if (unique.length === 0) return { affected: 0, skippedTransfers: 0, skippedHidden: 0, deletedIds: [] };
+  if (unique.length === 0) return { affected: 0, skippedTransfers: 0, skippedHidden: 0, deletedIds: [], previous: [] };
 
   // Validate a target category once (shared predicate with createTransaction).
-  if (action.kind === 'setCategory' && action.categoryId !== null) {
+  if (action.kind === 'setCategory' && action.categoryId !== null && !action.restoring) {
     if (!isPickableCategory(db, action.categoryId)) throw new InvalidCategoryError();
   }
 
@@ -1942,6 +1961,7 @@ export async function bulkUpdate(
   );
   const types = accountTypes(db, [...rows.map((r) => r.accountId), ...[...partners.values()].map((p) => p.accountId)]);
   const categorised = new Set<string>();
+  const previous: CategoryBefore[] = [];
 
   db.transaction((tx) => {
     const txDb = tx as unknown as AppDb;
@@ -1971,6 +1991,8 @@ export async function bulkUpdate(
         }
         if (categorised.has(targetId)) continue; // both legs of one transfer were selected
         categorised.add(targetId);
+        const before = tx.select({ categoryId: schema.transactions.categoryId }).from(schema.transactions).where(eq(schema.transactions.id, targetId)).get();
+        if (before && before.categoryId !== action.categoryId) previous.push({ id: targetId, categoryId: before.categoryId });
         tx.update(schema.transactions)
           .set({ categoryId: action.categoryId, updatedAt: nowIso })
           .where(eq(schema.transactions.id, targetId))
@@ -2018,7 +2040,53 @@ export async function bulkUpdate(
     for (const accountId of touched) reconcileMarks(txDb, accountId, nowIso);
   });
 
-  return { affected, skippedTransfers, skippedHidden, deletedIds };
+  return { affected, skippedTransfers, skippedHidden, deletedIds, previous };
+}
+
+/**
+ * Undo a Set category: each row gets back the category it had. A row whose category changed again
+ * since, or whose old category was deleted, stays as it is. `bulkUpdate` does the writing, so what
+ * the actor may touch, closed accounts and transfers follow its rules.
+ */
+export async function restoreCategories(
+  database: Db,
+  actor: { readonly userId: string },
+  setTo: string | null,
+  previous: readonly CategoryBefore[],
+): Promise<{ restored: number }> {
+  const { db } = database;
+  const before = new Map(previous.map((p) => [p.id, p.categoryId]));
+  if (before.size === 0) return { restored: 0 };
+  const still = db
+    .select({ id: schema.transactions.id })
+    .from(schema.transactions)
+    .where(
+      and(
+        inArray(schema.transactions.id, [...before.keys()]),
+        isNull(schema.transactions.deletedAt),
+        setTo === null ? isNull(schema.transactions.categoryId) : eq(schema.transactions.categoryId, setTo),
+      ),
+    )
+    .all();
+  const wanted = [...new Set(before.values())].filter((c): c is string => c !== null);
+  const live = new Set(
+    db
+      .select({ id: schema.categories.id })
+      .from(schema.categories)
+      .where(and(inArray(schema.categories.id, wanted), isNull(schema.categories.deletedAt)))
+      .all()
+      .map((c) => c.id),
+  );
+  const groups = new Map<string | null, string[]>();
+  for (const { id } of still) {
+    const c = before.get(id) ?? null;
+    if (c !== null && !live.has(c)) continue;
+    groups.set(c, [...(groups.get(c) ?? []), id]);
+  }
+  let restored = 0;
+  for (const [categoryId, ids] of groups)
+    restored += (await bulkUpdate(database, actor, ids, { kind: 'setCategory', categoryId, restoring: true })).affected;
+  return { restored };
 }
 
 // ============================================================================
@@ -2034,6 +2102,8 @@ export interface InboxRow {
   readonly accountName: string;
   readonly date: string;
   readonly amountPaise: number;
+  /** The account's: a dollar purchase shows in dollars. */
+  readonly currency: string;
   readonly payeeName: string | null;
   readonly notes: string | null;
   readonly updatedAt: string;
@@ -2056,13 +2126,6 @@ function inboxAccounts(db: AppDb, visible: readonly string[]): string[] {
     .map((a) => a.id);
 }
 
-/** Where an Inbox page ends: the last row's `(date, sequence, id)`, newest first. */
-export interface InboxCursor {
-  readonly date: string;
-  readonly sequence: number;
-  readonly id: string;
-}
-
 /** The viewer's uncategorized spending rows (the inbox list), newest first. */
 export async function inboxTransactions(database: Db, userId: string): Promise<InboxRow[]> {
   return (await inboxPage(database, userId, {})).rows;
@@ -2070,14 +2133,14 @@ export async function inboxTransactions(database: Db, userId: string): Promise<I
 
 /**
  * One page of the inbox (it drew every row, 16 MB of HTML at 3,300 rows after an import):
- * up to `limit` rows after `after`, newest first by `(date, sequence, id)`, and where the page
+ * up to `limit` rows after `after`, newest first as All transactions is (feed-order.ts), and where the page
  * ended when more follow. No limit: every row.
  */
 export async function inboxPage(
   database: Db,
   userId: string,
-  opts: { readonly limit?: number; readonly after?: InboxCursor | null },
-): Promise<{ rows: InboxRow[]; next: InboxCursor | null }> {
+  opts: { readonly limit?: number; readonly after?: FeedCursor | null },
+): Promise<{ rows: InboxRow[]; next: FeedCursor | null }> {
   const { db } = database;
   const visible = await accountsVisibleTo(db, userId);
   const spending = inboxAccounts(db, visible);
@@ -2085,6 +2148,7 @@ export async function inboxPage(
   const t = schema.transactions;
   const after = opts.after ?? null;
   const limit = opts.limit;
+  const added = sql<string>`(select max(o.created_at) from ${t} o where o.account_id = ${t.accountId} and o.date = ${t.date} and o.sequence <= ${t.sequence})`;
 
   const rows = db
     .select({
@@ -2092,8 +2156,10 @@ export async function inboxPage(
       accountId: t.accountId,
       accountName: schema.accounts.name,
       accountType: schema.accounts.type,
+      currency: schema.accounts.currency,
       date: t.date,
       sequence: t.sequence,
+      added,
       amountPaise: t.amountPaise,
       payeeName: schema.payees.displayName,
       notes: sql<string | null>`substr(${t.notes}, 1, ${LISTED_NOTE_CHARS})`,
@@ -2118,10 +2184,10 @@ export async function inboxPage(
         eq(t.kind, 'ordinary'),
         // C5 C: only rows dated inside the viewer's stretches (a member's from the day they joined).
         heldRowCondition(userId),
-        after ? sql`(${t.date}, ${t.sequence}, ${t.id}) < (${after.date}, ${after.sequence}, ${after.id})` : undefined,
+        after ? sql`(${t.date}, ${added}, ${t.sequence}, ${t.id}) < (${after.date}, ${after.added}, ${after.sequence}, ${after.id})` : undefined,
       ),
     )
-    .orderBy(desc(t.date), desc(t.sequence), desc(t.id))
+    .orderBy(desc(t.date), desc(added), desc(t.sequence), desc(t.id))
     .limit(limit === undefined ? -1 : limit + 1)
     .all();
   const more = limit !== undefined && rows.length > limit;
@@ -2137,13 +2203,14 @@ export async function inboxPage(
       accountName: sectionedName({ name: r.accountName, type: r.accountType }, sameName),
       date: r.date,
       amountPaise: r.amountPaise,
+      currency: r.currency,
       payeeName: r.payeeName ?? null,
       notes: r.notes,
       updatedAt: r.updatedAt,
       suggestedCategoryId: r.suggestedCategoryId ?? null,
       suggestedCategoryName: r.suggestedCategoryName ?? null,
     })),
-    next: more && last ? { date: last.date, sequence: last.sequence, id: last.id } : null,
+    next: more && last ? { date: last.date, added: last.added, sequence: last.sequence, id: last.id } : null,
   };
 }
 

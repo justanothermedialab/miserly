@@ -31,6 +31,10 @@ import { getDb } from '../src/lib/server/db/instance';
 import * as schema from '../src/lib/server/db/schema';
 import { createAdmin, createMember } from '../src/lib/server/auth/users';
 import { load as accountLoad, actions as accountActions } from '../src/routes/accounts/[id]/+page.server';
+import { createTransaction } from '../src/lib/server/transactions';
+import { appClock } from '../src/lib/server/clock';
+import { formatDate, today } from '@miserly/core';
+import { PHONE_COOKIE } from '../src/lib/phone-context.svelte';
 import { load as homeLoad } from '../src/routes/+page.server';
 import { load as layoutLoad } from '../src/routes/+layout.server';
 
@@ -67,7 +71,7 @@ function layoutEv(user: AuthedUser | null) {
 /** A minimal `RequestEvent`-shaped arg — the loads read `locals` / `params` / `url`
  *  (the dashboard home load reads `url.searchParams` for the timeframe). */
 function ev(user: AuthedUser | null, params: Record<string, string> = {}) {
-  return { locals: { user }, params, url: new URL('http://localhost/') } as never;
+  return { locals: { user }, params, url: new URL('http://localhost/'), cookies: { get: () => undefined } } as never;
 }
 
 /** Call a load, capturing either its returned data or the thrown redirect/error.
@@ -190,6 +194,19 @@ describe('route boundary: the account list (sidebar) and home load return only t
     expect((nav as LayoutData).nav?.sections).toEqual([]);
     const { data } = await run(homeLoad, ev(carolUser));
     expect((data as HomeData).summary.hasOpenAccounts).toBe(false);
+  });
+
+  it("a phone's Dashboard counts no spending from an account the member can't see", async () => {
+    const h = getDb();
+    const now = formatDate(today(appClock()));
+    h.db.insert(schema.categoryGroups).values({ id: 'pg', name: 'Phone', kind: 'spending' }).run();
+    h.db.insert(schema.categories).values([{ id: 'pc1', groupId: 'pg', name: 'Secret gift' }, { id: 'pc2', groupId: 'pg', name: 'Lunch' }]).run();
+    await createTransaction(h, { userId: s.alice.id }, { accountId: s.alicePrivate, date: now, amountPaise: -900_00, categoryId: 'pc1' });
+    await createTransaction(h, { userId: s.bob.id }, { accountId: s.bobOwn, date: now, amountPaise: -100_00, categoryId: 'pc2' });
+    const phone = (user: AuthedUser) => ({ locals: { user }, params: {}, url: new URL('http://localhost/'), cookies: { get: (k: string) => (k === PHONE_COOKIE ? '1' : undefined) } }) as never;
+    const names = async (u: { id: string }, username: string) => ((await run(homeLoad, phone({ id: u.id, username, role: 'member' }))).data as { monthCategories: { name: string }[] }).monthCategories.map((c) => c.name);
+    expect(await names(s.bob, 'bob')).toEqual(['Lunch']);
+    expect(await names(s.alice, 'alice')).toContain('Secret gift');
   });
 
   it('an unauthenticated home load is redirected to /signin', async () => {

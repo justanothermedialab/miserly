@@ -73,7 +73,8 @@ export function globalAccelerator(e: KeyboardEvent, host: AcceleratorHost): bool
 	}
 	if (mod && !e.altKey && !e.shiftKey && key === 'z') {
 		if (typing || host.blocked()) return false;
-		const undo = [...document.querySelectorAll<HTMLElement>('[data-undo]')].find(visible);
+		// The last one: the message over the page is the newest, and a delete's may still stand in it.
+		const undo = [...document.querySelectorAll<HTMLElement>('[data-undo]')].filter(visible).at(-1);
 		if (!undo) return false;
 		e.preventDefault();
 		undo.click();

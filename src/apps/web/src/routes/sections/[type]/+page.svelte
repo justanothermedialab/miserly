@@ -17,6 +17,8 @@
 	import { PageHeader, Section, TableFrame } from '$lib/components/layout';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import { Plus } from '@lucide/svelte';
+	import PhoneSection from '$lib/components/phone/PhoneSection.svelte';
+	import { usePhone } from '$lib/phone-context.svelte';
 	import { rowLink } from '$lib/row-link';
 	import { openAddAccount } from '$lib/add-account';
 	import { Button } from '$lib/components/ui/button';
@@ -34,6 +36,7 @@
 
 	let { data }: { data: PageData } = $props();
 	const m = useMoney();
+	const phone = usePhone();
 	const paidInOnly = (type: string): boolean => !!moduleProfile(type)?.paidInOnly;
 	/** A cell starts its own text ("Today", C2); the account page keeps "Last updated today". */
 	const sentenceCase = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -48,6 +51,10 @@
 	const NO_RATE = 'Shown after a year of tracking and a value update (or interest typed inside it)';
 </script>
 
+{#if phone.current}
+	<h1 class="sr-only">{sectionLabel(data.profile.type)}</h1>
+	<PhoneSection {data} />
+{:else}
 <PageHeader title={sectionLabel(data.profile.type)}>
 	{#snippet headline()}
 		<div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -102,19 +109,20 @@
 			{#snippet action()}<Button variant="outline" onclick={() => openAddAccount(data.profile.type)}>Add account</Button>{/snippet}
 		</EmptyState>
 	{/snippet}
-	<table class="data-table" use:rowLink>
+	<table class="data-table {data.holdingKpi ? 'min-w-182' : data.tracksUpdates ? 'min-w-162' : 'min-w-132'}" use:rowLink>
 		<thead>
 			<tr>
 				<th>Account</th>
 				{#if data.holdingKpi}
-					{#if showTrend}<th class="w-30">Last 12 months</th>{/if}
+					<!-- In a narrow window the line gives its room to the name, as on All accounts. -->
+					{#if showTrend}<th class="w-30 tight:hidden">Last 12 months</th>{/if}
 					<th class="num w-36">Value</th>
 					<th class="num w-36">Invested</th>
 					<th class="num w-36">Return</th>
 					<th class="num w-20">%</th>
 					<th class="num w-24">Per year</th>
 				{:else}
-					{#if showTrend}<th class="w-36">Last 12 months</th>{/if}
+					{#if showTrend}<th class="w-36 tight:hidden">Last 12 months</th>{/if}
 					{#if data.tracksUpdates}<th class="w-40">Last updated</th>{/if}
 					<th class="num w-44">This month</th>
 					<th class="num w-48">Balance</th>
@@ -127,7 +135,7 @@
 					<!-- S5 RD16 (E2): an EPF's EPS sits right under it, indented. -->
 					<td class="truncate"><a href={`/accounts/${a.id}`} class="hover:underline {a.parentId ? 'pl-5 text-text-muted' : ''}">{a.name}</a>{#if a.shareBp !== null}<span class="ml-2 text-text-muted">Your share {formatShare(a.shareBp)}</span>{/if}</td>
 					{#if data.holdingKpi && a.metrics}
-						{#if showTrend}<td>{#if a.trend}<Sparkline values={a.trend} width={96} />{/if}</td>{/if}
+						{#if showTrend}<td class="tight:hidden">{#if a.trend}<Sparkline values={a.trend} width={96} />{/if}</td>{/if}
 						<td class="num {levelToneClass(a.metrics.currentValuePaise)}">{m.money(a.metrics.currentValuePaise, { currency: a.currency })}</td>
 						<td class="num text-text-muted">{m.money(a.metrics.costBasisPaise, { currency: a.currency })}</td>
 						{#if paidInOnly(a.type)}
@@ -151,7 +159,7 @@
 						{/if}
 						{/if}
 					{:else}
-						{#if showTrend}<td>{#if a.trend}<Sparkline values={a.trend} />{/if}</td>{/if}
+						{#if showTrend}<td class="tight:hidden">{#if a.trend}<Sparkline values={a.trend} />{/if}</td>{/if}
 						{#if data.tracksUpdates}
 							<td class={a.updated?.stale ? 'text-warn' : 'text-text-muted'} title={a.updated?.lastUpdated ? formatDate(a.updated.lastUpdated) : undefined}
 								>{a.updated?.lastUpdated ? sentenceCase(updatedAgo(a.updated.lastUpdated, data.todayIso)) : ''}</td
@@ -170,3 +178,4 @@
 		</tbody>
 	</table>
 </TableFrame>
+{/if}

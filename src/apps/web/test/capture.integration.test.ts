@@ -23,6 +23,7 @@ import * as schema from '../src/lib/server/db/schema';
 import { createAdmin } from '../src/lib/server/auth/users';
 import { accountBalance } from '../src/lib/server/db/balances';
 import { actions as captureActions } from '../src/routes/capture/+page.server';
+import { actions as listActions } from '../src/routes/transactions/+page.server';
 import { actions as registerActions } from '../src/routes/accounts/[id]/+page.server';
 
 let alice: AuthedUser;
@@ -65,6 +66,20 @@ describe('C2 /capture addTransaction (global quick-add)', () => {
     const r = (await add(ev({ account: checking, date: '2024-02-01', outflow: '500', payee: 'Rent' }))) as { added?: boolean };
     expect(r.added).toBe(true);
     expect(accountBalance(getDb().sqlite, checking)).toBe(4500_00);
+  });
+
+  it('answers with the new row, a transfer’s too, so Undo can take it out again', async () => {
+    const add = captureActions.addTransaction as unknown as (arg: never) => Promise<{ txId: string }>;
+    const { sqlite } = getDb();
+    const was = [accountBalance(sqlite, checking), accountBalance(sqlite, savings)];
+    const plain = await add(ev({ account: checking, date: '2024-02-02', outflow: '20', payee: 'Tea' }));
+    const out = await add(ev({ account: checking, date: '2024-02-02', outflow: '100', payee: 'Transfer → Savings', transferAccountId: savings }));
+    const back = await add(ev({ account: checking, date: '2024-02-02', inflow: '30', payee: 'Transfer → Savings', transferAccountId: savings }));
+    const side = (id: string) => getDb().db.select().from(schema.transactions).all().find((t) => t.id === id);
+    expect([plain, out, back].map((r) => [side(r.txId)?.accountId, side(r.txId)?.amountPaise])).toEqual([[checking, -20_00], [checking, -100_00], [checking, 30_00]]);
+    const undo = listActions.bulkTx as (arg: never) => Promise<unknown>;
+    for (const r of [plain, out, back]) await undo(ev({ op: 'delete', ids: r.txId }));
+    expect([accountBalance(sqlite, checking), accountBalance(sqlite, savings)]).toEqual(was);
   });
 
   it('rejects a missing account with a 400 field error', async () => {

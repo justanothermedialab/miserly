@@ -14,6 +14,9 @@
 	import StatusBar from '$lib/components/StatusBar.svelte';
 	import { enhance } from '$app/forms';
 	import { keepValues } from '$lib/forms';
+	import PhoneField from '$lib/components/phone/PhoneField.svelte';
+	import PhoneStart from '$lib/components/phone/PhoneStart.svelte';
+	import { usePhone } from '$lib/phone-context.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -34,8 +37,23 @@
 			history.back();
 		}
 	}
+	const phone = usePhone();
 </script>
 
+{#if phone.current}
+<PhoneStart title={data.forced ? 'Set your own password to continue' : 'Change password'} label="Change password" problem={badField === null ? form?.message : null}>
+	<input type="text" name="username" autocomplete="username" value={data.user?.username} readonly hidden />
+	{#if !data.forced}<PhoneField label="Current password" name="currentPassword" input="password" autocomplete="current-password" required error={badField === 'current' ? form?.message : undefined} enterkeyhint="next" />{/if}
+	<PhoneField label="New password" name="newPassword" input="password" autocomplete="new-password" required minlength={10} maxlength={TEXT_LIMITS.password} error={badField === 'new' ? form?.message : undefined} enterkeyhint="next" />
+	<PhoneField label="New password again" name="confirmPassword" input="password" autocomplete="new-password" required minlength={10} maxlength={TEXT_LIMITS.password} error={badField === 'confirm' ? form?.message : undefined} enterkeyhint="go" />
+	<p class="px-4 pt-1.5 text-body text-text-muted">At least 10 characters, not your username.</p>
+	<div class="pt-2 text-center">
+		{#if data.forced}<button type="submit" form="phone-signout" class="h-11 rounded-control px-4 text-touch active:bg-control-hover">Sign out</button>
+		{:else}<a href="/" onclick={cancel} class="inline-flex h-11 items-center rounded-control px-4 text-touch active:bg-control-hover">Cancel</a>{/if}
+	</div>
+</PhoneStart>
+<form id="phone-signout" method="POST" action="/signout" hidden></form>
+{:else}
 <div class="grid min-h-screen place-items-center p-6">
 	<div class="w-[min(400px,94vw)]">
 		<!-- The splash's mark and name, in the same place: launch to sign-in,
@@ -54,6 +72,8 @@
 					<StatusBar intent="error" trigger={form} class="mb-3">{form.message}</StatusBar>
 				{/if}
 				<form method="POST" use:enhance={keepValues({ resetOnSuccess: false })} class="flex flex-col gap-3">
+					<!-- Not seen: it tells a password manager whose password is changing. -->
+					<input type="text" name="username" autocomplete="username" value={data.user?.username} readonly hidden />
 					{#if !data.forced}
 						<div class="flex flex-col gap-1">
 							<Label for="current">Current password</Label>
@@ -112,3 +132,4 @@
 		</div>
 	</div>
 </div>
+{/if}

@@ -9,7 +9,6 @@
 	file pick and preview, posting to Settings' actions.
 -->
 <script lang="ts">
-	import { deserialize } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import * as Card from '$lib/components/ui/card';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -22,22 +21,9 @@
 	import { useMoney } from '$lib/format-context';
 	import { formatDate } from '$lib/dates';
 	import { FileArchive, Info, RotateCcw } from '@lucide/svelte';
-	import { transferCounts } from '$lib/import-counts';
-	import { epsOfOptions, parseEpsOf, sharedEpsOf, unresolvedAddAs } from '$lib/import-eps';
-	import type { ImportPreview, AddAsOption, DepositsAre } from '$lib/server/import/actual-import';
+	import { ActualImport, depositLabel, nameList as list, plural, type ImportLogEntry } from '$lib/actual-import.svelte';
 
-	type LogEntry = {
-		id: string;
-		createdAt: string;
-		fileName: string;
-		accounts: number;
-		transactions: number;
-		categories: number;
-		payees: number;
-		canUndo: boolean;
-		undo: { refusal: string | null; typedSince: number } | null;
-	};
-	type Choice = { include: boolean; addAs: string; name: string; deposits: DepositsAre };
+	type LogEntry = ImportLogEntry;
 
 	let {
 		imports = [],
@@ -54,171 +40,27 @@
 	} = $props();
 
 	const fmt = useMoney();
+	const im = new ActualImport();
 	let fileInput = $state<HTMLInputElement | null>(null);
-	let file = $state<File | null>(null);
-	let preview = $state<ImportPreview | null>(null);
-	let fileName = $state('');
-	let choices = $state<Record<string, Choice>>({});
-	let groupKinds = $state<Record<string, 'spending' | 'investments'>>({});
-	let open = $state(false);
-	let busy = $state(false);
-	let error = $state<string | null>(null);
-	let done = $state<string | null>(null);
 	let undoing = $state<LogEntry | null>(null);
-
-	/** The Add account list, with an "EPS of" entry after EPF for each EPF there will be (F4 RD9). */
-	const allOptions = $derived.by(() => {
-		if (!preview) return [];
-		const eps = epsOfOptions(preview, choices);
-		const at = preview.options.findIndex((o) => o.type === 'epf') + 1;
-		return at > 0 ? [...preview.options.slice(0, at), ...eps, ...preview.options.slice(at)] : [...preview.options, ...eps];
-	});
-	const options = $derived(new Map(allOptions.map((o) => [o.key, o])));
-	const optionGroups = $derived(
-		[...new Set(allOptions.map((o) => o.group))].map((g) => ({
-			group: g,
-			items: allOptions.filter((o) => o.group === g)
-		}))
-	);
-
-	/** The server's name rule (names.ts): one per owner and type, compared trimmed, spaced and lower-cased. */
-	const norm = (s: string) => s.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
-
-	function clash(id: string): boolean {
-		const a = preview?.accounts.find((x) => x.actualId === id);
-		const c = choices[id];
-		if (!a || !c || !c.include || a.existing || parseEpsOf(c.addAs)) return false;
-		const type = options.get(c.addAs)?.type ?? '';
-		const name = norm(c.name);
-		if (name === '' || (preview?.takenNames[type] ?? []).includes(name)) return true;
-		return (preview?.accounts ?? []).some(
-			(b) => b.actualId !== id && !b.existing && choices[b.actualId]?.include && options.get(choices[b.actualId]!.addAs)?.type === type && norm(choices[b.actualId]!.name) === name
-		);
-	}
-
-	const ticked = $derived((preview?.accounts ?? []).filter((a) => choices[a.actualId]?.include));
-	const rowsToAdd = $derived(ticked.reduce((s, a) => s + a.rows, 0));
-	const tickedIds = $derived(new Set(ticked.map((a) => a.actualId)));
-	const transfers = $derived(transferCounts(preview?.accounts ?? [], tickedIds));
-	const transferPairs = $derived(transfers.pairs);
-	const payeeCount = $derived(new Set(ticked.flatMap((a) => a.payeeIds)).size);
-	const splitCount = $derived(new Set(ticked.flatMap((a) => a.splitIds)).size);
-	const clashes = $derived(ticked.filter((a) => clash(a.actualId)).length);
-	const unresolved = $derived(preview ? unresolvedAddAs(preview, choices).length : 0);
-	const sharedEps = $derived(preview ? sharedEpsOf(preview, choices).length : 0);
-	const blocked = $derived(clashes > 0 || unresolved > 0 || sharedEps > 0 || rowsToAdd + ticked.filter((a) => !a.existing).length === 0);
-	/** Why Import is greyed, said beside it (U5): a greyed button with no reason reads as broken. */
-	const blockedReason = $derived(
-		clashes > 0
-			? `Rename the ${clashes === 1 ? 'account' : `${clashes} accounts`} marked in red to import`
-			: unresolved > 0
-				? `Choose what ${unresolved === 1 ? '1 account is' : `${unresolved} accounts are`} added as`
-				: sharedEps > 0
-					? 'Each EPS takes one account from Actual'
-					: blocked
-				? 'Tick an account with rows to import'
-				: null
-	);
-
-	const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
-	const list = (names: readonly string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
-
-	async function post(action: string, body: FormData) {
-		const res = await fetch(`/settings?/${action}`, { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
-		return deserialize(await res.text());
-	}
-
 	async function openFile() {
 		const f = fileInput?.files?.[0];
 		if (!f) return;
-		error = null;
-		done = null;
-		busy = true;
-		const body = new FormData();
-		body.set('file', f);
-		const result = await post('importPreview', body);
-		busy = false;
+		await im.openFile(f);
 		if (fileInput) fileInput.value = '';
-		if (result.type === 'success' && result.data?.importPreview) {
-			file = f;
-			preview = result.data.importPreview as ImportPreview;
-			fileName = String(result.data.importFileName ?? f.name);
-			const p = preview;
-			const opts = new Map(p.options.map((o) => [o.key, o]));
-			const moneyIn = (key: string) => (parseEpsOf(key) ? p.epsOption : opts.get(key))?.depositsMoneyIn;
-			choices = Object.fromEntries(
-				p.accounts.map((a) => [
-					a.actualId,
-					{ include: !a.startsAfterToday, addAs: a.addAs, name: a.existing?.name ?? a.name, deposits: moneyIn(a.addAs) ? 'moneyIn' : 'return' }
-				])
-			);
-			groupKinds = Object.fromEntries(p.transferGroups.map((g) => [g.actualId, g.defaultKind]));
-			open = true;
-		} else if (result.type === 'failure') {
-			error = String(result.data?.importError ?? 'This file could not be read.');
-		} else {
-			error = 'This file could not be read.';
-		}
 	}
-
-	// How far the import has got, read every half second while it runs (it runs in slices,
-	// so the server answers meanwhile).
-	let progress = $state<{ done: number; total: number } | null>(null);
-	async function runImport() {
-		if (!file || blocked) return;
-		busy = true;
-		error = null;
-		progress = null;
-		const body = new FormData();
-		body.set('file', file);
-		body.set('choices', JSON.stringify({ accounts: choices, groupKinds }));
-		const poll = setInterval(async () => {
-			try {
-				const res = await fetch('/settings/import-progress');
-				const p = res.ok ? ((await res.json()) as { done: number; total: number } | null) : null;
-				if (busy && p) progress = p;
-			} catch {
-				// The bar keeps its last figure; the import's own answer still comes.
-			}
-		}, 500);
-		const result = await post('importRun', body).finally(() => clearInterval(poll));
-		busy = false;
-		progress = null;
-		if (result.type === 'success' && result.data?.imported) {
-			const r = result.data.imported as { accounts: number; transactions: number };
-			open = false;
-			preview = null;
-			file = null;
-			await invalidateAll();
-			done = `Imported ${plural(r.transactions, 'transaction')}${r.accounts > 0 ? ` into ${plural(r.accounts, 'new account')}` : ''}.`;
-		} else if (result.type === 'failure') {
-			error = String(result.data?.importError ?? 'The import did not run.');
-		} else {
-			error = 'The import did not run.';
-		}
-	}
-
-	function onAddAs(id: string, key: string) {
-		const c = choices[id];
-		if (!c) return;
-		c.addAs = key;
-		c.deposits = options.get(key)?.depositsMoneyIn ? 'moneyIn' : 'return';
-	}
-
-	const depositLabel = (d: DepositsAre) => (d === 'moneyIn' ? 'Money put in' : 'Return');
-	const optionLabel = (o: AddAsOption | undefined) => o?.label ?? 'Choose';
 </script>
 
 {#snippet chooser(label: string)}
 	<input bind:this={fileInput} type="file" accept=".zip,application/zip" class="sr-only" tabindex="-1" aria-hidden="true" onchange={openFile} />
-	<Button variant="outline" disabled={busy} onclick={() => fileInput?.click()}>
-		<FileArchive aria-hidden="true" />{busy && !open ? 'Reading…' : label}
+	<Button variant="outline" disabled={im.busy} onclick={() => fileInput?.click()}>
+		<FileArchive aria-hidden="true" />{im.busy && !im.open ? 'Reading…' : label}
 	</Button>
 {/snippet}
 
 {#if button}
 	{@render chooser('Import from Actual')}
-	{#if error && !open}<StatusBar intent="error" trigger={error} class="basis-full">{error}</StatusBar>{/if}
+	{#if im.error && !im.open}<StatusBar intent="error" trigger={im.error} class="basis-full">{im.error}</StatusBar>{/if}
 {:else}
 <Card.Root class="mt-3">
 	<Card.Header class="flex-row items-center justify-between">
@@ -233,8 +75,8 @@
 			</div>
 			{@render chooser('Choose file')}
 		</div>
-		{#if error && !open}<StatusBar intent="error" trigger={error} class="mt-2">{error}</StatusBar>{/if}
-		{#if done}<StatusBar trigger={done} class="mt-2">{done}</StatusBar>{/if}
+		{#if im.error && !im.open}<StatusBar intent="error" trigger={im.error} class="mt-2">{im.error}</StatusBar>{/if}
+		{#if im.done}<StatusBar trigger={im.done} class="mt-2">{im.done}</StatusBar>{/if}
 		{#if undoError}<StatusBar intent="error" trigger={undoError} class="mt-2">{undoError}</StatusBar>{/if}
 
 		{#each imports as imp (imp.id)}
@@ -270,16 +112,19 @@
 		{#if (undoing.undo?.typedSince ?? 0) > 0}
 			It also removes {plural(undoing.undo!.typedSince, 'row')} typed into those accounts since.
 		{/if}
+		{#if (undoing.undo?.halvesKept ?? 0) > 0}
+			{plural(undoing.undo!.halvesKept, 'transfer')} between those accounts and your others {undoing.undo!.halvesKept === 1 ? 'leaves a transaction' : 'leave transactions'} in the others, with no payee or category.
+		{/if}
 	</ConfirmDialog>
 {/if}
 
-<Dialog.Root bind:open>
+<Dialog.Root bind:open={im.open}>
 	<Dialog.Content class="flex max-h-[calc(100dvh-2rem)] flex-col gap-4 sm:max-w-[min(64rem,calc(100%-2rem))]" interactOutsideBehavior="ignore">
-		{#if preview}
+		{#if im.preview}
 			<Dialog.Header>
 				<Dialog.Title class="text-subtitle font-semibold">Import from Actual Budget</Dialog.Title>
 				<Dialog.Description class="text-body text-text-muted">
-					{fileName}{#if preview.from && preview.to}, {formatDate(preview.from)} to {formatDate(preview.to)}{/if}. New accounts are made in {preview.currency}, your currency for totals. Nothing is added until you click Import.
+					{im.fileName}{#if im.preview.from && im.preview.to}, {formatDate(im.preview.from)} to {formatDate(im.preview.to)}{/if}. New accounts are made in {im.preview.currency}, your currency for totals. Nothing is added until you click Import.
 				</Dialog.Description>
 			</Dialog.Header>
 
@@ -298,10 +143,10 @@
 						</tr>
 					</thead>
 					<tbody>
-						{#each preview.accounts as a (a.actualId)}
-							{@const c = choices[a.actualId]!}
-							{@const opt = options.get(c.addAs)}
-							{@const taken = clash(a.actualId)}
+						{#each im.preview.accounts as a (a.actualId)}
+							{@const c = im.choices[a.actualId]!}
+							{@const opt = im.options.get(c.addAs)}
+							{@const taken = im.clash(a.actualId)}
 							<tr class={c.include ? '' : 'text-text-muted'}>
 								<td>
 									<Checkbox bind:checked={c.include} disabled={a.startsAfterToday} aria-label={`Import ${a.name}`} />
@@ -309,7 +154,7 @@
 								<td class="min-w-40 max-lg:min-w-32">
 									{#if taken}
 										<Input bind:value={c.name} aria-label={`Name for ${a.name}`} aria-invalid="true" aria-describedby={`clash-${a.actualId}`} class="h-8" />
-										<div id={`clash-${a.actualId}`} class="text-caption text-neg">You have an open {opt?.label ?? 'account'} by this name. Rename it here.</div>
+										<div id={`clash-${a.actualId}`} class="text-caption text-neg">{im.clashReason(a.actualId)}</div>
 									{:else}
 										{a.existing ? a.existing.name : c.name}
 									{/if}
@@ -324,10 +169,10 @@
 									{#if a.existing}
 										<span class="text-text-muted">Already here{a.existing.closed ? ', closed' : ''}</span>
 									{:else}
-										<Select.Root type="single" value={c.addAs} onValueChange={(v) => onAddAs(a.actualId, v)} disabled={!c.include}>
-											<Select.Trigger class="h-8 w-44" aria-label={`Add ${a.name} as`}>{optionLabel(opt)}</Select.Trigger>
+										<Select.Root type="single" value={c.addAs} onValueChange={(v) => im.addAs(a.actualId, v)} disabled={!c.include}>
+											<Select.Trigger class="h-8 w-44" aria-label={`Add ${a.name} as`}>{opt?.label ?? 'Choose'}</Select.Trigger>
 											<Select.Content>
-												{#each optionGroups as g (g.group)}
+												{#each im.optionGroups as g (g.group)}
 													<Select.Group>
 														<Select.GroupHeading>{g.group}</Select.GroupHeading>
 														{#each g.items as o (o.key)}<Select.Item value={o.key} label={o.label} />{/each}
@@ -359,12 +204,12 @@
 					</tbody>
 				</table>
 
-				{#each preview.transferGroups as g (g.actualId)}
+				{#each im.preview.transferGroups as g (g.actualId)}
 					<div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1">
 						<span>The group {g.name} counts as</span>
-						<Select.Root type="single" bind:value={groupKinds[g.actualId]!}>
+						<Select.Root type="single" bind:value={im.groupKinds[g.actualId]!}>
 							<Select.Trigger class="h-8 w-52" aria-label={`The group ${g.name} counts as`} aria-describedby={`group-${g.actualId}`}>
-								{groupKinds[g.actualId] === 'investments' ? 'Investments' : 'Spending, as in Actual'}
+								{im.groupKinds[g.actualId] === 'investments' ? 'Investments' : 'Spending, as in Actual'}
 							</Select.Trigger>
 							<Select.Content>
 								<Select.Item value="spending" label="Spending, as in Actual" />
@@ -385,16 +230,16 @@
 					<section aria-labelledby="import-in">
 						<h3 id="import-in" class="text-body font-semibold">What comes in</h3>
 						<ul class="mt-2 flex flex-col gap-1 text-body text-text-muted">
-							<li>{plural(preview.categories, 'category', 'categories')} in {plural(preview.groups, 'group')}. Names already here are reused.</li>
-							{#if preview.hiddenCategories > 0}<li>Hidden categories stay hidden.</li>{/if}
-							<li>{plural(payeeCount, 'payee')}.</li>
-							<li>{plural(transferPairs, 'transfer')}, each kept as a linked pair.</li>
-							{#if splitCount > 0}<li>{plural(splitCount, 'split')}, each added as its parts.</li>{/if}
-							{#if transfers.leftOut > 0}
-								<li>{plural(transfers.leftOut, 'transfer')} to accounts left out or closed here, one row each.</li>
+							<li>{plural(im.preview.categories, 'category', 'categories')} in {plural(im.preview.groups, 'group')}. Names already here are reused.</li>
+							{#if im.preview.hiddenCategories > 0}<li>Hidden categories stay hidden.</li>{/if}
+							<li>{plural(im.payeeCount, 'payee')}.</li>
+							<li>{plural(im.transfers.pairs, 'transfer')}, each kept as a linked pair.</li>
+							{#if im.splitCount > 0}<li>{plural(im.splitCount, 'split')}, each added as its parts.</li>{/if}
+							{#if im.transfers.leftOut > 0}
+								<li>{plural(im.transfers.leftOut, 'transfer')} to accounts left out or closed here, one row each.</li>
 								<li>Those go under Transfer to Self, which reports leave out, unless they have a category in Actual.</li>
 							{/if}
-							{#if preview.alreadyHere}<li>Accounts already here get only their new rows.</li>{/if}
+							{#if im.preview.alreadyHere}<li>Accounts already here get only their new rows.</li>{/if}
 						</ul>
 					</section>
 					<section aria-labelledby="import-out">
@@ -402,22 +247,22 @@
 						<ul class="mt-2 flex flex-col gap-1 text-body text-text-muted">
 							<li>Budgets, rules and schedules.</li>
 							<li>Cleared and reconciled marks.</li>
-							{#if preview.deletedRows > 0}<li>{plural(preview.deletedRows, 'deleted row')}.</li>{/if}
-							{#if preview.alreadyHere}<li>Changes in Actual to rows imported before.</li>{/if}
+							{#if im.preview.deletedRows > 0}<li>{plural(im.preview.deletedRows, 'deleted row')}.</li>{/if}
+							{#if im.preview.alreadyHere}<li>Changes in Actual to rows imported before.</li>{/if}
 						</ul>
 					</section>
 				</div>
 			</div>
 
-			{#if error}<StatusBar intent="error" trigger={error}>{error}</StatusBar>{/if}
+			{#if im.error}<StatusBar intent="error" trigger={im.error}>{im.error}</StatusBar>{/if}
 			<Dialog.Footer class="items-center sm:justify-between">
 				<span class="text-caption text-text-muted">You can undo the whole import from Settings.</span>
 				<div class="flex items-center gap-2">
-					{#if blockedReason}<span id="import-blocked" class="text-caption {clashes > 0 ? 'text-neg' : 'text-text-muted'}">{blockedReason}</span>{/if}
-					<Button disabled={busy || blocked} onclick={runImport} aria-describedby={blockedReason ? 'import-blocked' : undefined}>
-						{busy ? (progress ? `Importing ${fmt.count(progress.done)} of ${fmt.count(progress.total)}` : 'Importing…') : `Import ${plural(rowsToAdd, 'transaction')}`}
+					{#if im.blockedReason}<span id="import-blocked" class="text-caption {im.clashes > 0 ? 'text-neg' : 'text-text-muted'}">{im.blockedReason}</span>{/if}
+					<Button disabled={im.busy || im.blocked} onclick={() => void im.run()} aria-describedby={im.blockedReason ? 'import-blocked' : undefined}>
+						{im.busy ? (im.progress ? `Importing ${fmt.count(im.progress.done)} of ${fmt.count(im.progress.total)}` : 'Importing…') : `Import ${plural(im.rowsToAdd, 'transaction')}`}
 					</Button>
-					<Button variant="outline" onclick={() => (open = false)}>Cancel</Button>
+					<Button variant="outline" onclick={() => (im.open = false)}>Cancel</Button>
 				</div>
 			</Dialog.Footer>
 		{/if}

@@ -28,6 +28,7 @@ import {
   duplicateTransaction,
   reorderWithinDate,
   bulkUpdate,
+  restoreCategories,
   StaleEditError,
   TransferCategoryError,
 } from '../src/lib/server/transactions';
@@ -206,6 +207,48 @@ describe('bulkUpdate', () => {
     expect(res.affected).toBe(1); // only mine
     const or = h.db.select().from(schema.transactions).where(eq(schema.transactions.id, o.id)).get()!;
     expect(or.notes).toBeNull();
+  });
+});
+
+describe('bulk set category → restoreCategories (C4 RD9 undo)', () => {
+  const catOf = (h: ReturnType<typeof seed>, id: string) =>
+    h.db.select().from(schema.transactions).where(eq(schema.transactions.id, id)).get()!.categoryId;
+
+  it("gives each row its own category back, and leaves out rows that didn't change", async () => {
+    const h = seed();
+    const a = await acct(h, 'owner1', 0);
+    const add = (categoryId: string | undefined, amountPaise: number) =>
+      createTransaction(h, U, { accountId: a, date: '2024-02-01', amountPaise, ...(categoryId ? { categoryId } : {}) });
+    const had = await add('c1', -10_00), none = await add(undefined, -20_00), same = await add('c2', -30_00);
+    const res = await bulkUpdate(h, U, [had.id, none.id, same.id], { kind: 'setCategory', categoryId: 'c2' });
+    expect(res.affected).toBe(3);
+    expect(new Map(res.previous.map((p) => [p.id, p.categoryId]))).toEqual(new Map([[had.id, 'c1'], [none.id, null]]));
+    expect(await restoreCategories(h, U, 'c2', res.previous)).toEqual({ restored: 2 });
+    expect([had, none, same].map((t) => catOf(h, t.id))).toEqual(['c1', null, 'c2']);
+  });
+
+  it('keeps a later change, puts back a hidden category, and skips a deleted one', async () => {
+    const h = seed();
+    const a = await acct(h, 'owner1', 0);
+    const x = await createTransaction(h, U, { accountId: a, date: '2024-02-01', amountPaise: -10_00, categoryId: 'c1' });
+    const y = await createTransaction(h, U, { accountId: a, date: '2024-02-01', amountPaise: -20_00, categoryId: 'c1' });
+    const res = await bulkUpdate(h, U, [x.id, y.id], { kind: 'setCategory', categoryId: 'c2' });
+    await bulkUpdate(h, U, [y.id], { kind: 'setCategory', categoryId: null });
+    h.db.update(schema.categories).set({ hidden: true }).where(eq(schema.categories.id, 'c1')).run();
+    expect(await restoreCategories(h, U, 'c2', res.previous)).toEqual({ restored: 1 });
+    expect([catOf(h, x.id), catOf(h, y.id)]).toEqual(['c1', null]);
+    await bulkUpdate(h, U, [x.id], { kind: 'setCategory', categoryId: 'c2' });
+    h.db.update(schema.categories).set({ deletedAt: new Date().toISOString() }).where(eq(schema.categories.id, 'c1')).run();
+    expect(await restoreCategories(h, U, 'c2', res.previous)).toEqual({ restored: 0 });
+    expect(catOf(h, x.id)).toBe('c2');
+  });
+
+  it("can't touch a row the actor can't see", async () => {
+    const h = seed();
+    const theirs = await acct(h, 'owner2', 0);
+    const o = await createTransaction(h, { userId: 'owner2' }, { accountId: theirs, date: '2024-02-01', amountPaise: -10_00, categoryId: 'c2' });
+    expect(await restoreCategories(h, U, 'c2', [{ id: o.id, categoryId: 'c1' }])).toEqual({ restored: 0 });
+    expect(catOf(h, o.id)).toBe('c2');
   });
 });
 

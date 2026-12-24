@@ -9,15 +9,17 @@
  * reload after a delete doesn't throw the person back to the top.
  */
 import { untrack } from 'svelte';
-import { LIST_PAGE, MAX_PAGE } from '$lib/list-pages';
+import { LIST_PAGE, MAX_PAGE, wanted } from '$lib/list-pages';
 
 export interface ListBase<R> {
 	readonly rows: R[];
 	readonly next: string | null;
 }
 
-export class PagedList<R extends { readonly id: string }> {
+export class PagedList<R extends { readonly id: string; readonly date: string }> {
 	#got = $state.raw<{ for: readonly R[]; rows: R[]; next: string | null } | null>(null);
+	/** The rows before a reload of the same list, until its older ones are back (`steady`). */
+	#before = $state.raw<readonly R[] | null>(null);
 	loading = $state(false);
 	/** A page request failed (a lost session, the server gone): no more asked until a reload. */
 	failed = $state(false);
@@ -44,19 +46,20 @@ export class PagedList<R extends { readonly id: string }> {
 		this.#merge = merge;
 		let lastFor: readonly R[] | null = null;
 		let lastKey: unknown = null;
-		let lastCount = 0;
+		let last: readonly R[] = [];
 		$effect(() => {
 			const b = this.#base();
 			const k = key();
-			const count = this.rows.length;
+			const shown = this.steady;
 			untrack(() => {
-				if (lastFor !== null && b.rows !== lastFor && k === lastKey && lastCount > b.rows.length && b.next) {
-					void this.more(Math.min(MAX_PAGE, lastCount - b.rows.length));
-				}
+				if (b.rows === lastFor) return;
+				const again = lastFor !== null && k === lastKey && last.length > b.rows.length && b.next !== null;
+				this.#before = again ? last : null;
+				if (again) void this.#regrow(b.rows, last.length);
 			});
 			lastFor = b.rows;
 			lastKey = k;
-			lastCount = count;
+			last = shown;
 		});
 	}
 
@@ -74,6 +77,22 @@ export class PagedList<R extends { readonly id: string }> {
 	get complete(): boolean {
 		return this.next === null;
 	}
+	/**
+	 * `rows`, and while a reload loads the list back, the older ones it had. A list in another order than
+	 * by date takes these: sorted with only its newest rows, it showed the wrong ones first.
+	 */
+	get steady(): R[] {
+		const rows = this.rows;
+		if (this.#before === null || this.next === null || rows.length === 0) return rows;
+		const [a, b] = [rows[0]!.date, rows[rows.length - 1]!.date];
+		const oldest = a < b ? a : b; // Newer than this and not here: gone since.
+		const here = new Set(rows.map((r) => r.id));
+		return this.#merge(rows, this.#before.filter((r) => r.date < oldest && !here.has(r.id)));
+	}
+	/** `steady` holds every row there is to be had, so another order can be shown. */
+	get settled(): boolean {
+		return this.next === null || this.failed || this.#before !== null;
+	}
 
 	/** The list after a save's patch (its rows changed in place). */
 	set(rows: R[]): void {
@@ -83,6 +102,16 @@ export class PagedList<R extends { readonly id: string }> {
 
 	#inflight: Promise<void> | null = null;
 
+	/** Back to the length it had. A smaller request may be on its way already (the end of a short list
+	 *  asks for one), so it goes on until the rows are here. */
+	async #regrow(of: readonly R[], count: number): Promise<void> {
+		while (this.#base().rows === of && this.rows.length < count && this.next !== null && !this.failed) {
+			const before = this.rows.length;
+			await this.more(Math.min(MAX_PAGE, count - before));
+			if (this.rows.length === before) return;
+		}
+	}
+
 	/** The next page (rows after the last one's place). A page that adds nothing (rows the viewer
 	 *  doesn't hold on those dates) asks again, a few times. One request at a time: a second call
 	 *  waits for the first. */
@@ -90,7 +119,7 @@ export class PagedList<R extends { readonly id: string }> {
 		if (this.#inflight) return this.#inflight;
 		if (this.failed || this.next === null) return Promise.resolve();
 		this.loading = true;
-		this.#inflight = this.#fetchPages(limit).finally(() => {
+		this.#inflight = this.#fetchPages(Math.min(MAX_PAGE, Math.max(limit, wanted.rows - this.rows.length))).finally(() => {
 			this.#inflight = null;
 			this.loading = false;
 		});

@@ -17,6 +17,7 @@
 		intent = 'success',
 		trigger = undefined,
 		autoDismiss = intent === 'success',
+		stay = 5000,
 		dismissible = true,
 		class: className = '',
 		children,
@@ -26,6 +27,8 @@
 		intent?: Intent;
 		trigger?: unknown;
 		autoDismiss?: boolean;
+		/** How long it shows before it goes by itself, in ms. */
+		stay?: number;
 		dismissible?: boolean;
 		class?: string;
 		children: Snippet;
@@ -40,7 +43,7 @@
 
 	function arm() {
 		clearTimeout(timer);
-		if (autoDismiss && !paused) timer = setTimeout(() => (visible = false), 5000);
+		if (autoDismiss && !paused) timer = setTimeout(() => (visible = false), stay);
 	}
 	// Re-show only when `trigger` changes. arm() reads `paused`; tracking it here made every
 	// hover/focus change re-run the effect and undo a dismiss.

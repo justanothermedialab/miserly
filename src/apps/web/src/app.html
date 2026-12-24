@@ -2,12 +2,13 @@
 <html lang="en">
 	<head>
 		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
 		<meta name="text-scale" content="scale" />
 		<!-- Installed/PWA desktop mode may extend content into the title bar (Window
 		     Controls Overlay). Inert in a normal browser tab. -->
 		<link rel="manifest" href="/manifest.webmanifest" />
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 		<script>
 			// Navigation pane mode before first paint; Sidebar.svelte keeps it current.
 			try {
@@ -17,6 +18,10 @@
 				// The pane's remembered width (240 to a third of the window; Sidebar.svelte).
 				var w = parseInt(localStorage.getItem('miserly:pane-w') || '', 10);
 				if (w) document.documentElement.style.setProperty('--sidebar-open', Math.max(240, Math.min(w, Math.floor(innerWidth / 3))) + 'px');
+			} catch (e) {}
+			// The phone layout's first draw (lib/phone.ts has the same condition), for the server's next page.
+			try {
+				document.cookie = 'miserly_phone=' + (matchMedia('(width < 600px), (height < 500px) and (pointer: coarse)').matches ? 1 : 0) + '; path=/; max-age=31536000; samesite=lax';
 			} catch (e) {}
 			// The desktop window's caption buttons (Window Controls Overlay): reserve their space before
 			// first paint, or every full load draws Add under them until hydration. A browser tab

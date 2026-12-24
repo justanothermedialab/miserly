@@ -86,6 +86,18 @@ export async function createSession(
 }
 
 /**
+ * A write that reading a page doesn't depend on: on a disk with no room left it is skipped, so the
+ * page still opens and Settings can say so. Any other failure is thrown.
+ */
+function unlessDiskFull(write: () => unknown): void {
+  try {
+    write();
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code !== 'SQLITE_FULL') throw err;
+  }
+}
+
+/**
  * Resolve a raw cookie token to the authed user, or `null` if the token is
  * unknown/expired. Fail-closed: an absolute- OR idle-expired session is deleted
  * and treated as absent; a live session has its `last_used_at` touched (sliding
@@ -109,7 +121,7 @@ export async function validateSession(
   const absoluteDead = nowMs >= Date.parse(session.expiresAt);
   const idleDead = nowMs - Date.parse(session.lastUsedAt) > cfg.idleMs;
   if (absoluteDead || idleDead) {
-    db.delete(schema.sessions).where(eq(schema.sessions.id, sessionId)).run();
+    unlessDiskFull(() => db.delete(schema.sessions).where(eq(schema.sessions.id, sessionId)).run());
     return null;
   }
 
@@ -125,10 +137,13 @@ export async function validateSession(
   if (!user) return null;
 
   // Slide the idle window forward on successful use.
-  db.update(schema.sessions)
-    .set({ lastUsedAt: now.toISOString() })
-    .where(eq(schema.sessions.id, sessionId))
-    .run();
+  unlessDiskFull(() =>
+    db
+      .update(schema.sessions)
+      .set({ lastUsedAt: now.toISOString() })
+      .where(eq(schema.sessions.id, sessionId))
+      .run(),
+  );
 
   return user;
 }

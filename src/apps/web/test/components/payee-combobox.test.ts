@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import PayeeCombobox from '$lib/components/PayeeCombobox.svelte';
 import { transferOptions } from '$lib/transfer-targets';
 
@@ -135,5 +136,26 @@ describe('PayeeCombobox', () => {
 		await fireEvent.keyDown(input, { key: 'ArrowUp' });
 		await fireEvent.keyDown(input, { key: 'Tab' });
 		expect(input.value).toBe('Swi');
+	});
+
+	it('a click on the focused field does not open the list at a later focus (Quick add after a save)', async () => {
+		const { getByRole } = render(PayeeCombobox, { options, openOnFocus: false });
+		const input = getByRole('combobox') as HTMLInputElement;
+		input.focus(); // the dialog's own focus: closed
+		expect(input.getAttribute('aria-expanded')).toBe('false');
+		await fireEvent.mouseDown(input);
+		expect(input.getAttribute('aria-expanded')).toBe('true');
+		input.blur();
+		await tick();
+		expect(input.getAttribute('aria-expanded')).toBe('false');
+		input.focus(); // the save puts the focus back
+		await tick();
+		expect(input.getAttribute('aria-expanded')).toBe('false');
+		// A click on the unfocused field still opens it.
+		input.blur();
+		await fireEvent.mouseDown(input);
+		input.focus();
+		await tick();
+		expect(input.getAttribute('aria-expanded')).toBe('true');
 	});
 });

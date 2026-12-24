@@ -15,13 +15,15 @@
 		lineName?: string;
 		height?: number;
 		hrefOf?: (series: number, key: number) => string | null;
+		pick?: { on: number | null; tap: (key: number) => void; say: (key: number) => string };
+		grouped?: boolean;
 	} = $props();
 	let _c: Promise<typeof import('./charts/StackedBarsLayer.svelte')> | undefined;
 	const load = () => (_c ??= import('./charts/StackedBarsLayer.svelte'));
 </script>
 
 {#await load()}
-	<div class="chart-placeholder" aria-hidden="true" style="height: {(props.height ?? 220) + 24}px"></div>
+	<div class="chart-placeholder" aria-hidden="true" style="height: {(props.height ?? 220) + (props.pick ? 0 : 24)}px"></div>
 {:then { default: Chart }}
 	<Chart {...props} />
 {/await}

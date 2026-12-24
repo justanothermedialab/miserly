@@ -234,6 +234,11 @@ slot — base-currency change (MC1 locked base = INR fixed for MVP).
    (13.7:1); in Light its text and thin marks (`--accent-mark`: the selected nav bar, tab and
    editing underlines) use the dark lime `#506e00` (5.4:1), since the bright fill is a 1.3:1 line
    there. Stored coral maps to Lime.
+   **Amended 2026-11-27 (the owner):** the Windows accent is each person's own Windows colour, so on
+   a machine whose accent isn't blue nothing offers Windows' blue. The set is now six, in this
+   order: **Windows accent** (desktop only), **Ink** (still the default), **Gold**, **Blue**
+   (Windows' default accent `#0078d4`, solved as above: the fill is the seed itself, 4.53:1 with
+   white), **Teal**, **Lime**. Stored blue reads as Blue again; indigo still maps to Teal.
 7. **Black, a fourth theme** (2026-10-20: "it should be its own thing like light and dark").
    Theme offers System, Light, Dark and Black. Black is Dark on a true-black ground for
    OLED screens: surfaces step up in small shades and borders carry the edges, since shadows don't
@@ -246,6 +251,16 @@ slot — base-currency change (MC1 locked base = INR fixed for MVP).
    a figure that rounds up to the next unit reads in it. ₹99,96,000 reads ₹1Cr (was ₹100L),
    ₹99,960 ₹1L (was ₹100K), ₹999.60 ₹1K (was ₹1000), ₹1,45,000 ₹1.5L like ₹2,45,000 ₹2.5L (binary
    rounding gave ₹1.4L), and −₹0.40 ₹0 (was −₹0). Western the same with K, M and B.
+9. **Your data says when the last backup was made** (2026-12-24; the words and the picture approved by
+   the owner). Miserly copies its data file once a day into `backups` beside it and keeps the last 10
+   ([data lifecycle](../../engineering/data-lifecycle.md)). The window's row: "Backups", "Miserly makes
+   one a day and keeps the last 10. They're in the backups folder, next to your data file." and at the
+   right "Last backup: Today, 9:12 AM" (Yesterday, then the date; None yet before the first). The
+   phone's: "Last backup". When today's fails, a red line under it says why, and that Miserly will keep
+   trying. Everyone in the group sees the row, in a browser too; the file's path shows only in the
+   Windows app. The day and time are the viewer's own.
+   *No download of a backup from the page:* the file holds every member's private accounts, and an
+   admin has no right to those (H3). It stays deferred (D31, 2026-11-19).
 
 ## Circle addendum (Epic 8 · multi-user)
 

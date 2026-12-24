@@ -9,7 +9,8 @@
  * ============================================================================
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { isTimeZone, systemClock, type Clock } from '@miserly/core';
+import { formatDate, isTimeZone, systemClock, today, type Clock } from '@miserly/core';
+import { yearProblem } from '../dates';
 
 export const TZ_COOKIE = 'miserly_tz';
 
@@ -34,4 +35,15 @@ export function withTimeZone<T>(timeZone: string | undefined, fn: () => T): T {
 /** The clock for the current request: the viewer's zone, else the server's. */
 export function appClock(): Clock {
   return systemClock(store.getStore());
+}
+
+/** An instant (ISO) as the viewer's own day and time, 'YYYY-MM-DD HH:MM'. */
+export function localTime(iso: string): string {
+  // Swedish writes a date and time in just this form.
+  return new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short', timeZone: store.getStore() }).format(new Date(iso));
+}
+
+/** `yearProblem` for the viewer's today; a date that stays as it was (`was`) is not questioned. */
+export function wrongYear(iso: string, was?: string | null): string | null {
+  return iso === was ? null : yearProblem(iso, formatDate(today(appClock())));
 }

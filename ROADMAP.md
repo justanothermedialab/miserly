@@ -1,6 +1,6 @@
 # Roadmap
 
-What we plan to work on after 26.11.0. There are no dates.
+What we plan to work on next. There are no dates.
 
 - Each level starts when monthly sponsorship reaches it. The
   [Sponsor page](https://github.com/sponsors/varunnjbehera) shows how close it is.
@@ -51,7 +51,7 @@ This pays for a larger AI plan with its GST, enough for new features.
 
 **Everyday use**
 
-- Undo after changing a field in place.
+- Undo after changing a payee, category, date or note. Amounts have it already.
 - Importing from an Actual Budget file in a language other than English.
 
 **Several people on one server**
@@ -106,7 +106,7 @@ Each needs a machine to build and test on, so each waits until sponsorship has p
 
 - An Apple silicon Mac, for a macOS version, with Apple's developer fee ($99 a year) to sign it.
 - ARM64 machines, to test the Docker image on ARM servers and a Windows on ARM version.
-- An Android phone, for a layout that works in phone browsers on the self-hosted version.
+- An iPhone, to test the phone layout on.
 - A second monitor at another display scale, to test the window on both.
 - A development machine with more memory: the current one has 8 GB and can't run the full browser
   test suite.

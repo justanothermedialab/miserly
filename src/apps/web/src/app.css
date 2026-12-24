@@ -34,6 +34,19 @@
 @custom-variant data-closed (&:where([data-state='closed']));
 /* Below the 1100px NavigationView breakpoint (the pane becomes a rail). Replaces max-[1099px]:. */
 @custom-variant narrow (@media (width < 1100px));
+/* The desktop window near its smallest (900 px), or zoomed, or a tablet held upright: `tight` where a table has
+   seven columns, `slim` where it has four. */
+@custom-variant tight (@media (width < 960px));
+@custom-variant slim (@media (width < 800px));
+/* The phone layout: a narrow screen, or a phone turned sideways. The same
+   condition as PHONE_QUERY in lib/phone.ts, for code. */
+@custom-variant phone {
+	@media (width < 600px), (height < 500px) and (pointer: coarse) {
+		@slot;
+	}
+}
+/* A phone turned on its side. */
+@custom-variant sideways (@media (orientation: landscape) and (height < 500px));
 /* A wide window: the register's own Memo column (below it, memo follows the payee). */
 @custom-variant wide (@media (width >= 1300px));
 /* Dark applies when (a) an explicit data-theme="dark" or "black" is set, OR (b) no explicit
@@ -131,7 +144,10 @@
 	--focus-outer: var(--text);
 	--focus-inner: var(--surface);
 	--elevation-dialog: 0 0 8px rgba(0, 0, 0, 0.12), 0 14px 28px rgba(0, 0, 0, 0.14); /* Fluent shadow28 */
-	--smoke: rgba(0, 0, 0, 0.3); /* dialog scrim */
+	--smoke: rgba(0, 0, 0, 0.3);
+	/* The phone's keypad: its ground and a key. */
+	--keys: #d5d7db;
+	--key: #ffffff; /* dialog scrim */
 	--elevation-card: 0 2px 6px rgba(0, 0, 0, 0.06);
 	--shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.08);
 	--shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.14);
@@ -221,6 +237,8 @@
 	--shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.7);
 	--elevation-dialog: 0 0 8px rgba(0, 0, 0, 0.4), 0 14px 28px rgba(0, 0, 0, 0.5);
 	--smoke: rgba(0, 0, 0, 0.5);
+	--keys: #202124;
+	--key: #3a3b3e;
 
 	--primary-foreground: #141414;
 	--destructive-foreground: #2a0b0b;
@@ -284,6 +302,8 @@
 		--shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.7);
 		--elevation-dialog: 0 0 8px rgba(0, 0, 0, 0.4), 0 14px 28px rgba(0, 0, 0, 0.5);
 		--smoke: rgba(0, 0, 0, 0.5);
+		--keys: #202124;
+		--key: #3a3b3e;
 
 		--primary-foreground: #141414;
 		--destructive-foreground: #2a0b0b;
@@ -316,8 +336,8 @@
 
 /* ---- Accent choices (SET1; <html data-accent>, stamped server-side like data-theme). Ink is the
    default above. Each is solved in OKLCH for a white label at >=4.5:1 on the fill and text at
-   >=5.3:1 on the ground in both themes (`$lib/accent`). Teal
-   is `accentCss` of Fluent's #038387, checked by test/accent.test.ts. Lime is Radix's #bdee63 kept
+   >=5.3:1 on the ground in both themes (`$lib/accent`). Blue is `accentCss` of Windows' default
+   accent #0078d4 and Teal of Fluent's #038387, checked by test/accent.test.ts. Lime is Radix's #bdee63 kept
    bright (Coral read red): a white label fails on it, so it carries a
    near-black one (13.7:1) as Wise's lime does; text and thin marks in Light use the solver's dark
    lime #506e00 (5.4:1), since the bright fill is a 1.3:1 line on the Light ground; tested by
@@ -327,6 +347,9 @@
 @media (prefers-color-scheme: dark) {
 	:root[data-accent='gold']:not([data-theme]) { --accent-2: #bb8b00; --accent-ink: #bb8b00; --accent-weak: #372c15; }
 }
+:root[data-accent='blue'] { --accent: #0078d4; --accent-2: #0167b6; --accent-ink: #0167b6; --accent-weak: #e6f2fe; --primary-foreground: #ffffff; }
+:root[data-accent='blue']:is([data-theme='dark'], [data-theme='black']) { --accent-2: #2c90ee; --accent-ink: #2c90ee; --accent-weak: #1c2f44; }
+@media (prefers-color-scheme: dark) { :root[data-accent='blue']:not([data-theme]) { --accent-2: #2c90ee; --accent-ink: #2c90ee; --accent-weak: #1c2f44; } }
 :root[data-accent='teal'] { --accent: #038387; --accent-2: #057175; --accent-ink: #057175; --accent-weak: #d6f8f9; --primary-foreground: #ffffff; }
 :root[data-accent='teal']:is([data-theme='dark'], [data-theme='black']) { --accent-2: #309a9e; --accent-ink: #309a9e; --accent-weak: #0a3536; }
 @media (prefers-color-scheme: dark) { :root[data-accent='teal']:not([data-theme]) { --accent-2: #309a9e; --accent-ink: #309a9e; --accent-weak: #0a3536; } }
@@ -345,6 +368,9 @@
 	--text-caption--line-height: 16px;
 	--text-body: 14px;
 	--text-body--line-height: 20px;
+	/* The phone's rows and fields: 16 px, or an iPhone zooms the page when a field is tapped. */
+	--text-touch: 16px;
+	--text-touch--line-height: 22px;
 	--text-body-lg: 18px;
 	--text-body-lg--line-height: 24px;
 	--text-subtitle: 20px;
@@ -355,9 +381,18 @@
 	   Ghostfolio 56), at normal weight. */
 	--text-display: 36px;
 	--text-display--line-height: 44px;
+	/* The amount being typed on a phone. */
+	--text-entry: 40px;
+	--text-entry--line-height: 48px;
+	/* A digit on the phone's number keys (not `key`: that is the key's colour, and text-key took it). */
+	--text-digit: 22px;
+	--text-digit--line-height: 28px;
 
 	--radius-control: 4px;
 	--radius-overlay: 8px;
+	/* The phone's full sheet and its number keys. */
+	--radius-sheet: 12px;
+	--radius-key: 6px;
 
 	/* Spacing (C7). Tailwind's numeric scale is 4px per step
 	   (p-1 = 4px, gap-3 = 12px); arbitrary px values are a lint error. The named gaps are
@@ -460,6 +495,9 @@
 	--color-control: var(--control);
 	--color-control-hover: var(--control-hover);
 	--color-divider: var(--divider);
+	--color-ground: var(--base);
+	--color-keys: var(--keys);
+	--color-key: var(--key);
 	--color-border-strong: var(--border-strong);
 	--color-text: var(--text);
 	--color-text-muted: var(--text-muted);
@@ -624,6 +662,20 @@
 }
 :root.wco .app-drag {
 	-webkit-app-region: drag;
+}
+/* The phone layout in a narrow desktop window: Windows' buttons have a strip of their own, above the phone's
+   bar, its full sheets and its menu (main.cjs sets its height). Nothing on a phone or in a browser. */
+:root {
+	--caption-h: 0px;
+}
+@media (width < 600px), (height < 500px) and (pointer: coarse) {
+	:root.wco {
+		--caption-h: env(titlebar-area-height, 32px);
+	}
+}
+/* What opens over the title bar is clicked, not dragged by: a drag region counts wherever it lies. */
+:root.wco :is([data-slot='dialog-content'], [data-slot='dropdown-menu-content']) {
+	-webkit-app-region: no-drag;
 }
 /* Inactive window: the title-strip text and icons dim, as Windows dims a caption
    (WindowCaptionForegroundDisabled). Main reports activation; see +layout. */
@@ -1047,6 +1099,93 @@ html:has(#app-content) body {
 @media (max-width: 1099px) {
 	:root:not([data-pane]) .pane-grid {
 		--sidebar-w: 48px;
+	}
+}
+/* The phone has no pane: the bar at its bottom has the places (PhoneNav). */
+@media (width < 600px), (height < 500px) and (pointer: coarse) {
+	:root .pane-grid {
+		--sidebar-w: 0px !important;
+	}
+	/* The phone's own text size: a phone set to larger text makes 1rem larger (app.html, text-scale), so here the
+	   type follows it, up to half as large again; the figures that are large already, a quarter. */
+	:root {
+		--rem: min(1rem, 24px);
+		--big: min(1rem, 20px);
+		--text-caption: calc(var(--rem) * 0.75);
+		--text-caption--line-height: calc(var(--rem) * 1);
+		--text-body: calc(var(--rem) * 0.875);
+		--text-body--line-height: calc(var(--rem) * 1.25);
+		--text-touch: calc(var(--rem) * 1);
+		--text-touch--line-height: calc(var(--rem) * 1.375);
+		--text-body-lg: calc(var(--rem) * 1.125);
+		--text-body-lg--line-height: calc(var(--rem) * 1.5);
+		--text-subtitle: calc(var(--big) * 1.25);
+		--text-subtitle--line-height: calc(var(--big) * 1.75);
+		--text-title: calc(var(--big) * 1.75);
+		--text-title--line-height: calc(var(--big) * 2.25);
+		--text-display: calc(var(--big) * 2.25);
+		--text-display--line-height: calc(var(--big) * 2.75);
+		--text-entry: calc(var(--big) * 2.5);
+		--text-entry--line-height: calc(var(--big) * 3);
+		--text-digit: calc(var(--big) * 1.375);
+		--text-digit--line-height: calc(var(--big) * 1.75);
+	}
+	body {
+		font-size: calc(var(--rem) * 0.875);
+	}
+	/* Five of them share the width, so the bar's names stop sooner. */
+	[data-phone-nav] a {
+		font-size: min(var(--text-caption), 14px);
+	}
+	/* 16 px in every field, or an iPhone zooms the page when one is tapped; 44 px to tap in a dialog. */
+	input:not([type='checkbox'], [type='radio']),
+	textarea {
+		font-size: max(16px, var(--rem)) !important;
+	}
+	[data-slot='dialog-content'] :is([data-slot='input'], [data-slot='button'], [data-slot='select-trigger'], [data-slot='date-field']) {
+		min-height: 44px;
+	}
+	/* The drawn set's lighter line icons, and its switch: outlined when off. */
+	.lucide:not([stroke-width='2.5']) {
+		stroke-width: 1.5;
+	}
+	[data-slot='switch'] {
+		width: 40px;
+		height: 20px;
+		box-shadow: none;
+	}
+	[data-slot='switch'][data-state='unchecked'] {
+		border-color: var(--text-muted);
+		background: none;
+	}
+	[data-slot='switch-thumb'] {
+		width: 12px;
+		height: 12px;
+		margin-left: 3px;
+	}
+	[data-slot='switch-thumb'][data-state='unchecked'] {
+		background: var(--text-muted);
+	}
+	[data-slot='switch-thumb'][data-state='checked'] {
+		background: var(--primary-foreground);
+		translate: 20px;
+	}
+	/* A tap that moves focus to the page draws no frame round it; a keyboard on a narrow window still does. */
+	@media (pointer: coarse) {
+		#app-content:focus-visible {
+			outline: none;
+			box-shadow: none;
+		}
+	}
+	/* A table turned sideways has the whole screen. */
+	@media (height < 500px) {
+		[data-phone-nav][data-wide] {
+			display: none;
+		}
+	}
+	/* The finger scrolls here, and the browser shows its own bar while it does. */
+	.fluent-scrollbar {
+		display: none;
 	}
 }
 /* Option A: the pane's text fades and its icons glide. Going narrow (a collapse,

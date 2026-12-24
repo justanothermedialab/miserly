@@ -1,7 +1,7 @@
 {
   "name": "@miserly/desktop",
   "private": true,
-  "version": "26.12.0",
+  "version": "26.12.1",
   "description": "Miserly",
   "type": "commonjs",
   "main": "main.cjs",
@@ -14,8 +14,8 @@
     "dist": "pnpm prepare:server && electron-builder"
   },
   "devDependencies": {
-    "electron": "^33.0.0",
-    "electron-builder": "^25.1.8",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "esbuild": "0.25.12"
   }
 }

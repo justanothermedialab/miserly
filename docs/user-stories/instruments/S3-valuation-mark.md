@@ -184,6 +184,9 @@ manual marks with computed ones in **v2**, leaving this contract unchanged.
     holding it comes in as a value update on its own date, stating the value Actual reached then
     (the sample's Kuvera MF: Invested ₹7,90,000, Value ₹8,48,230); on a bank or card, a Balance
     adjustment row. One dated before the account's start stays a row (RD7).
+11. **Update value can be undone** (2026-12-23; C4 RD10 has the rules): a new one is taken out again, a
+    changed one gets its old value, date and note back, and its place among that day's rows, which decides what the
+    holding is worth that day.
 
 ### Deferred note — secured-loan ↔ asset attachment (net equity)
 The user flagged that a **secured loan should be attachable to an asset** — existing or new (home loan

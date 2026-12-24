@@ -15,6 +15,9 @@
 	import { formatDateShort } from '$lib/dates';
 	import { tick, untrack } from 'svelte';
 	import { applyAction, enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
+	import PhoneInbox from '$lib/components/phone/PhoneInbox.svelte';
+	import { usePhone } from '$lib/phone-context.svelte';
 	import type { ActionResult } from '@sveltejs/kit';
 	import { RowWindow, refreshNav } from '$lib/register/grid.svelte';
 	import { PagedList, newestFirst } from '$lib/register/pages.svelte';
@@ -29,6 +32,7 @@
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const m = useMoney();
+	const phone = usePhone();
 	// The first page comes with the page, the rest a page at a time as the list scrolls.
 	const list = new PagedList<Row>(
 		() => ({ rows: data.rows, next: data.next }),
@@ -197,13 +201,18 @@
 	}
 </script>
 
+{#if phone.current}<h1 class="sr-only">To categorize</h1>{:else}
 <PageHeader title="To categorize">
 	<!-- Empty, the table says it once ("Every transaction has a category"). -->
 	{#snippet meta()}
 		{total === 0 ? '' : `${m.count(total)} ${total === 1 ? 'transaction' : 'transactions'}`}
 	{/snippet}
 </PageHeader>
+{/if}
 
+{#if phone.current}
+	<PhoneInbox rows={listRows} {total} suggested={suggestionCount} todayIso={data.todayIso} more={list.next !== null} failed={list.failed} onmore={() => void list.more()} categoryGroups={data.categoryGroups} reload={() => invalidateAll()} />
+{:else}
 {#if total > 0}
 	<!-- One toolbar row: the page's commands, or the bulk commands while rows are selected. -->
 	<div class="mb-2 flex min-h-8 flex-wrap items-center gap-control">
@@ -266,7 +275,7 @@
 <TableFrame isEmpty={total === 0 && listRows.length === 0} emptyRule={false}>
 	{#snippet empty()}<EmptyState icon="inbox" title="All caught up" text="Every transaction has a category." />{/snippet}
 	<!-- Fixed columns, so the drawn window never changes their widths as it moves. -->
-	<table class="data-table no-hover min-w-180 table-fixed">
+	<table class="data-table no-hover min-w-203 table-fixed">
 		<thead>
 			<tr>
 				<th class="check">
@@ -280,7 +289,8 @@
 				<th class="w-24">Date</th>
 				<th>Payee</th>
 				<!-- Payee takes what's left (fixed layout): at 1180 px wide it had 46 px, "Bl…".
-				     Account and Category narrowed so Payee keeps about 140 px there. -->
+				     Account and Category narrowed so Payee keeps about 140 px there. Narrower than the
+				     smallest desktop window the table scrolls sideways, or Payee went altogether. -->
 				<th class="w-32">Account</th>
 				<th class="num w-32">Amount</th>
 				<th class="w-80">Category</th>
@@ -299,6 +309,7 @@
 		</tbody>
 	</table>
 </TableFrame>
+{/if}
 
 {#snippet inboxRow(r: Row)}
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -322,7 +333,7 @@
 			{#if r.notes}<span class="ml-2 text-caption text-text-muted">{r.notes}</span>{/if}
 		</td>
 		<td class="truncate text-text-muted">{r.accountName}</td>
-		<td class="num {flowToneClass(r.amountPaise)}">{m.money(r.amountPaise)}</td>
+		<td class="num {flowToneClass(r.amountPaise)}">{m.money(r.amountPaise, { currency: r.currency })}</td>
 		<td>
 			<!-- One line: the category picker, and the remembered suggestion beside it (F3). -->
 			<div class="flex items-center gap-2">

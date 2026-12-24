@@ -5,6 +5,8 @@
 	marks: a 2 px surface gap between stacked segments, the legend above the plot flush left
 	(skill Charts), colour from the series (never its rank). Hover a month for every series' figure
 	and the total or the line's (ChartTip); with `hrefOf`, a segment opens its drill.
+	With `pick` (the phone) a tap on a month picks it instead: it stays solid and the rest go pale, there is
+	no hover card, and the list under the chart is the legend.
 -->
 <script lang="ts">
 	import { Chart } from 'layerchart';
@@ -29,7 +31,9 @@
 		line,
 		lineName = 'Net worth',
 		height = 220,
-		hrefOf
+		hrefOf,
+		pick,
+		grouped = false
 	}: {
 		/** One x key per bar (e.g. 'YYYY-MM'). */
 		keys: string[];
@@ -42,6 +46,10 @@
 		height?: number;
 		/** A segment's drill (series index, key index), or null: the segment is then a link. */
 		hrefOf?: (series: number, key: number) => string | null;
+		/** The phone's: the month picked, what a tap on one does, and what it is called aloud. */
+		pick?: { on: number | null; tap: (key: number) => void; say: (key: number) => string };
+		/** Side by side in a month, not stacked (income beside spending). */
+		grouped?: boolean;
 	} = $props();
 	const m = useMoney();
 
@@ -53,7 +61,8 @@
 			let dn = 0;
 			for (const s of series) {
 				const v = s.values[i] ?? 0;
-				if (v >= 0) up += v;
+				if (grouped) [up, dn] = [Math.max(up, v), Math.min(dn, v)];
+				else if (v >= 0) up += v;
 				else dn += v;
 			}
 			hi = Math.max(hi, up, line?.[i] ?? 0);
@@ -63,7 +72,7 @@
 	});
 	const labelOf = $derived(new Map(keys.map((k, i) => [k, labels[i] ?? k])));
 	// Sparse ticks when there are many months, so labels never collide.
-	const PAD_LEFT = 52;
+	const PAD_LEFT = $derived(pick ? 44 : 52);
 	let width = $state(0);
 	let hover = $state<{ i: number; x: number } | null>(null);
 	const tipRows = $derived.by(() => {
@@ -89,16 +98,20 @@
 			: { label: 'Total', value: m.money(series.reduce((t, s) => t + (s.values[i] ?? 0), 0)), strong: true };
 		return [total, ...parts];
 	});
-	const ticks = $derived(keys.length <= 12 ? keys : keys.filter((_, i) => i % Math.ceil(keys.length / 12) === 0));
+	/** On a phone: every month up to seven, then each third, the last one always. */
+	const named = (i: number) => (keys.length < 8 || (keys.length - 1 - i) % Math.max(3, Math.ceil(keys.length / 6)) === 0 || pick?.on === i) && !(pick?.on != null && keys.length >= 8 && i !== pick.on && Math.abs(i - pick.on) < Math.ceil(keys.length / 10));
+	/** Every nth month named: twelve at most, and each with room for "Sep 25" (they ran together in a narrow window). */
+	const every = $derived(Math.max(1, Math.ceil(keys.length / 12), width > 0 ? Math.ceil((keys.length * 46) / (width - PAD_LEFT)) : 1));
+	const ticks = $derived(pick ? [] : keys.filter((_, i) => i % every === 0));
 </script>
 
 <div class="bars">
-	<ul class="legend">
+	{#if !pick}<ul class="legend">
 		{#each series as s (s.name)}
 			<li><span class="key" style="background:{s.color}"></span>{s.name}</li>
 		{/each}
 		{#if line}<li><span class="key line"></span>{lineName}</li>{/if}
-	</ul>
+	</ul>{/if}
 	<div class="frame" style="height: {height}px" bind:clientWidth={width} role="presentation" onpointerleave={() => (hover = null)}>
 		<Chart
 			data={keys.map((k) => ({ k }))}
@@ -107,14 +120,14 @@
 			xDomain={keys}
 			y={() => 0}
 			yDomain={domain}
-			yNice={true}
-			padding={{ top: 8, right: 8, bottom: 22, left: PAD_LEFT }}
+			yNice={pick ? 3 : true}
+			padding={{ top: 8, right: pick ? 0 : 8, bottom: pick ? 20 : 22, left: PAD_LEFT }}
 			grid={{ class: 'grid' }}
 			rule={false}
 			highlight={false}
 			tooltipContext={false}
 			props={{
-				yAxis: { ticks: 4, tickMarks: false, format: (t: number) => m.money(t, { compact: true }), classes: { tickLabel: 'tick' } },
+				yAxis: { ticks: pick ? 3 : 4, tickMarks: false, format: (t: number) => m.money(t, { compact: true }), classes: { tickLabel: 'tick' } },
 				xAxis: { ticks, tickMarks: false, format: (k: string) => labelOf.get(k) ?? k, classes: { tickLabel: 'tick' } }
 			}}
 		>
@@ -123,18 +136,19 @@
 				<!-- Each month's hover area is its whole step, so the gaps between bars aren't dead. -->
 				{@const step = (context.xScale as unknown as { step: () => number }).step()}
 				<!-- U12: six months or fewer get wider bars (40 px across a 170 px step read as sticks). -->
-				{@const w = Math.min(keys.length <= 6 ? 64 : 40, band)}
+				{@const w = pick ? Math.max(2, Math.min(34, step - (step > 14 ? 6 : 2))) : Math.min(keys.length <= 6 ? 64 : 40, band)}
 				{@const y = (v: number) => context.yScale(v) ?? 0}
 				<line x1={0} x2={context.width} y1={y(0)} y2={y(0)} class="zero" />
 				{#each keys as k, i (k)}
 					{@const x0 = (context.xScale(k) ?? 0) + (band - w) / 2}
-					{@const enter = () => (hover = { i, x: (context.xScale(k) ?? 0) + band / 2 + PAD_LEFT })}
+					{@const enter = () => !pick && (hover = { i, x: (context.xScale(k) ?? 0) + band / 2 + PAD_LEFT })}
 					<rect x={(context.xScale(k) ?? 0) - (step - band) / 2} y={0} width={step} height={context.height} class="hit {hover?.i === i ? 'on' : ''}" role="presentation" onpointerenter={enter} />
 					{@const stacks = (() => {
 						let up = 0;
 						let dn = 0;
 						return series.map((s) => {
 							const v = s.values[i] ?? 0;
+							if (grouped) return { s, v, top: Math.min(y(0), y(v)), h: Math.abs(y(0) - y(v)) };
 							const [a, b] = v >= 0 ? [up, (up += v)] : [dn, (dn += v)];
 							return { s, v, top: Math.min(y(a), y(b)), h: Math.abs(y(a) - y(b)) };
 						});
@@ -143,9 +157,10 @@
 						{@const to = hrefOf?.(si, i) ?? null}
 						{#if st.v !== 0 && st.h > 0}
 							<rect
-								x={x0}
+								x={grouped ? x0 + si * ((w - 2) / series.length + 2) : x0}
 								y={st.top + (st.h > 3 ? 1 : 0)}
-								width={w}
+								width={grouped ? (w - 2) / series.length : w}
+								opacity={pick && pick.on !== null && pick.on !== i ? 0.4 : undefined}
 								height={st.h > 3 ? st.h - 2 : st.h}
 								rx="2"
 								fill={st.s.color}
@@ -162,7 +177,31 @@
 					{@const cx = (k: string) => (context.xScale(k) ?? 0) + band / 2}
 					<path d={keys.map((k, i) => `${i ? 'L' : 'M'}${cx(k)},${y(line[i] ?? 0)}`).join('')} class="net" />
 					{#each keys as k, i (k)}
-						<circle cx={cx(k)} cy={y(line[i] ?? 0)} r="3.5" class="dot" pointer-events="none" />
+						{#if !pick || i === (pick.on ?? keys.length - 1)}<circle cx={cx(k)} cy={y(line[i] ?? 0)} r="3.5" class="dot" pointer-events="none" />{/if}
+					{/each}
+				{/if}
+				{#if pick}
+					{#each keys as k, i (k)}
+						{#if named(i)}<text x={(context.xScale(k) ?? 0) + band / 2} y={context.height + 16} text-anchor="middle" class="month {pick.on === i ? 'on' : ''}" aria-hidden="true">{labelOf.get(k)}</text>{/if}
+						<!-- The whole height of its step takes the tap: a bar can be a few pixels wide. A finger leaves no focus ring. -->
+						<rect
+							x={(context.xScale(k) ?? 0) - (step - band) / 2}
+							y={-8}
+							width={step}
+							height={context.height + 28}
+							class="hit tap"
+							role="button"
+							tabindex="0"
+							aria-label={pick.say(i)}
+							aria-pressed={pick.on === i}
+							onmousedown={(e) => e.preventDefault()}
+							onclick={() => pick.tap(i)}
+							onkeydown={(e) => {
+								if (e.key !== 'Enter' && e.key !== ' ') return;
+								e.preventDefault();
+								pick.tap(i);
+							}}
+						/>
 					{/each}
 				{/if}
 			{/snippet}
@@ -215,6 +254,18 @@
 	}
 	.hit.on {
 		fill: var(--control);
+	}
+	.tap {
+		cursor: pointer;
+		outline-offset: -2px;
+	}
+	.month {
+		font-size: 12px;
+		fill: var(--text-muted);
+	}
+	.month.on {
+		font-weight: 600;
+		fill: var(--text);
 	}
 	.link {
 		cursor: pointer;

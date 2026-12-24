@@ -149,6 +149,16 @@ export function fitToContainer(
 	return out;
 }
 
+/** The least Payee keeps before the table scrolls sideways instead: about ten letters. */
+const FILL_FLOOR = 104;
+/**
+ * The width below which the table scrolls sideways in its frame rather than shrink. Without it a window under
+ * about 850 px (a zoomed desktop window, a tablet held upright) squeezed Payee to one letter, then nothing.
+ */
+export function floorWidth(specs: readonly ColumnSpec[], widths: Record<string, number>): number {
+	return specs.reduce((sum, s) => sum + (s.fixed ?? (s.fill ? FILL_FLOOR : s.squash === false ? (widths[s.id] ?? s.min ?? 80) : (s.min ?? 80))), 0);
+}
+
 /**
  * The width a drag on `id`'s edge leaves on screen: the pointer's width, unless the window is too
  * narrow for it, when the column stops where the others reach their minimums (`fitToContainer`).
@@ -198,6 +208,9 @@ export class ColumnWidths {
 		if (!s || s.fill) return undefined;
 		return `width: ${s.fixed ?? this.widths[id]}px`;
 	}
+
+	/** The table's least width (`floorWidth`). */
+	readonly floor = $derived.by(() => floorWidth(this.#specs, this.widths));
 
 	/** The entry row's grid columns, the table's own widths. */
 	readonly template = $derived.by(() =>

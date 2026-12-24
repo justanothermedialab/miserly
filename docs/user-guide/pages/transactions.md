@@ -34,7 +34,9 @@ press **Enter** to save. A fresh row opens for the next one.
 
 Click any part of a row to change it in place: the date, payee, category, notes or amount.
 Right-click a row for **Duplicate**, **Move up**, **Move down** (within its day) and **Delete**.
-A delete can be undone from the message that appears.
+
+A delete, a changed amount, **Update value** and setting the category of the rows you ticked can be
+undone: click **Undo** in the message that appears.
 
 Back-dating is fine: enter a transaction with last week's date and the balances after it
 update.
@@ -66,4 +68,5 @@ category; **Apply all suggestions** takes every guess at once.
 
 Each account's page has a search box (payee, category, notes or amount) and a **Filter** button
 for type, category and dates. **All transactions** has the search box. On both, **Export** saves
-the rows you're looking at as a CSV file you can open in Excel or Google Sheets.
+the rows you're looking at as a CSV file you can open in Excel or Google Sheets. An account keeps
+its filter and sort when you leave it and come back.

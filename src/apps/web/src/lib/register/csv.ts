@@ -20,6 +20,10 @@ export function toCsv(rows: readonly (readonly (string | number | null | undefin
 /** Paise as a plain decimal ("-450.00" → -450). */
 export const rupees = (paise: number): number => Math.round(paise) / 100;
 
+/** "HDFC 2026-12-23.csv", or "HDFC filtered 2026-12-23.csv" when a search or a filter left rows out, so
+ *  that file isn't taken for the whole account's (or saved over it). */
+export const exportName = (what: string, day: string, some: boolean): string => `${what}${some ? ' filtered' : ''} ${day}.csv`;
+
 export function downloadCsv(filename: string, rows: readonly (readonly (string | number | null | undefined)[])[]) {
 	const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }));
 	const a = document.createElement('a');

@@ -33,19 +33,24 @@ The admin's own password has no one to reset it. Write it down.
 ## Sharing an account
 
 Open the account and click **Share** at the top. Pick a person under **Share with** and click
-**Share**. They hold it from today: everything from then on is theirs to see and change too,
-and the rows before that stay yours, shown to them as one line, **Balance when you joined**. You
-stay its owner. Only the owner shares, removes people and changes the split.
+**Share**. From today they can view and edit its transactions. They see the balance, but not older
+transactions: those show as one line, **Balance when you joined**. You stay its owner. Only the
+owner shares, removes people and changes the split.
 
-A shared account is split equally between the people who hold it unless you set a split: click
+A shared account is split equally, so 50/50 between two people, unless you set a split: click
 **Set split**, type each person's percentage (they must add up to 100), pick the date it starts
-from, and click **Save**. Earlier dates keep the split they had. Each person's net worth counts
-their share. Under the dashboard's net worth, **Shared with others** gives the full amount and
+from, and click **Save**. With two people, typing one percentage fills in the other. The split can't
+start before the day a person joined. Earlier dates keep the split they had. Each person's net worth
+counts their share. Under the dashboard's net worth, **Shared with others** gives the full amount and
 your share, and opens a list of each shared account.
 
-To stop sharing, open the same panel and click the cross beside the person. They lose access
-from today: the account stays on their All accounts page under **Show closed**, as **No longer shared with you**,
-showing what it held on their last day.
+To stop sharing, open the same panel and click the cross beside the person. They won't see new
+transactions. The ones from their time stay visible to them but can't be edited: the account is on
+their All accounts page under **Show closed**, as **No longer shared with you**. If you stop on the
+day you shared it, they lose access to it altogether.
+
+Closing a shared account closes it for everyone: see
+[Changing or closing an account](accounts.md#changing-or-closing-an-account).
 
 ### What the other holder reads
 

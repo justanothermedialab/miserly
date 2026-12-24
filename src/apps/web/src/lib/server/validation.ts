@@ -77,6 +77,8 @@ const optionalText = (kind: Exclude<TextKind, 'password'>) =>
 /** Amounts are typed as people write them: `1,200`, `1,20,000` (lakh grouping), `₹500` or `$500`. */
 const stripGrouping = v.transform((s: string) => s.replace(/[,\s₹$€£]/gu, ''));
 
+export const TOO_LARGE = 'Amount is too large';
+
 export const rupeesToPaise = v.pipe(
   v.string(),
   v.trim(),
@@ -85,8 +87,12 @@ export const rupeesToPaise = v.pipe(
   v.transform((s) => Math.round(Number(s) * 100)),
   // Beyond Number.MAX_SAFE_INTEGER paise the float math above silently loses
   // precision — reject instead (₹90 trillion is not a real ledger entry).
-  v.check((paise) => Number.isSafeInteger(paise), 'Amount is too large'),
+  v.check((paise) => Number.isSafeInteger(paise), TOO_LARGE),
 );
+
+/** What is wrong with a typed amount that has to be above zero, already in paise; null when nothing is. */
+export const amountProblem = (paise: number): string | null =>
+  !Number.isSafeInteger(paise) ? TOO_LARGE : paise <= 0 ? 'Enter a positive amount' : null;
 
 /** Optional hex colour: '' → null (no colour); otherwise must be #RRGGBB. */
 const optionalColour = v.pipe(
@@ -126,10 +132,13 @@ export const accountCreateSchema = v.pipe(
   v.forward(
     v.check(
       (input) =>
-        input.opening === 0 ||
-        (input.openingDate !== null && isRealDate(input.openingDate)),
+        input.opening === 0 || input.openingDate !== null,
       'A start date is required for a non-zero opening balance',
     ),
+    ['openingDate'],
+  ),
+  v.forward(
+    v.check((input) => input.opening === 0 || input.openingDate === null || isRealDate(input.openingDate), 'Enter a valid date'),
     ['openingDate'],
   ),
 );
@@ -184,10 +193,8 @@ const amountColumn = v.pipe(
     'Enter an amount like 500 or 500.50',
   ),
   v.transform((s): number | null => (s === '' ? null : Math.round(Number(s) * 100))),
-  v.check(
-    (p) => p === null || (Number.isSafeInteger(p) && p > 0),
-    'Amount must be greater than zero',
-  ),
+  v.check((p) => p === null || Number.isSafeInteger(p), TOO_LARGE),
+  v.check((p) => p === null || p > 0, 'Amount must be greater than zero'),
 );
 
 /**

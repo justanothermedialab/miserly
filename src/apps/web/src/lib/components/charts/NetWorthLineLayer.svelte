@@ -16,6 +16,7 @@
 	import { scalePoint } from 'd3-scale';
 	import { curveLinear } from 'd3-shape';
 	import { useMoney } from '$lib/format-context';
+	import { chartFinger } from '$lib/chart-finger';
 	import ChartTip from './ChartTip.svelte';
 
 	interface Point {
@@ -97,7 +98,7 @@
 		</ul>
 	{/if}
 
-	<div class="chart-frame" bind:clientWidth={width} role="presentation" onpointerleave={() => (hover = null)}>
+	<div class="chart-frame" bind:clientWidth={width} role="presentation" use:chartFinger={() => (hover = null)}>
 		<Chart
 			data={points}
 			x="date"

@@ -27,6 +27,7 @@ import { seedStarterCategories } from '../src/lib/server/seed';
 import { accountBalance } from '../src/lib/server/db/balances';
 import { createAccount } from '../src/lib/server/accounts';
 import { createTransaction } from '../src/lib/server/transactions';
+import { createTransfer } from '../src/lib/server/transfers';
 import { shareAccount, unshareAccount } from '../src/lib/server/sharing';
 import { dashboardSummary, holdingMetrics } from '../src/lib/server/dashboard';
 import { actions as settingsActions, load as settingsLoad } from '../src/routes/settings/+page.server';
@@ -291,7 +292,7 @@ describe('the import (F4)', () => {
 		await unshareAccount(getDb().db, { userId: alice.id }, cash.id, bob.id);
 
 		await createTransaction(getDb(), { userId: alice.id }, { accountId: cash.id, date: TODAY, amountPaise: -100_00, payeeName: 'Swiggy' });
-		expect(undoCheck(getDb(), alice.id, importId)).toEqual({ refusal: null, typedSince: 1 });
+		expect(undoCheck(getDb(), alice.id, importId)).toEqual({ refusal: null, typedSince: 1, halvesKept: 0 });
 
 		undoImport(getDb(), alice.id, importId);
 		expect(accountsOf(alice.id)).toHaveLength(0);
@@ -392,5 +393,30 @@ describe("Settings' Import card (F4 route actions)", () => {
 		expect(none.data.importError).toBe('Choose the zip Actual saved.');
 		const garbled = (await act('importRun')(ev({ file: zipFile(), choices: '{nope' }))) as { data: { importError: string } };
 		expect(garbled.data.importError).toBe('Something in the list was unreadable. Open the file again.');
+	});
+});
+
+describe('what was here before the import (F4, F3)', () => {
+	it("a payee's remembered category stays the person's own, through the import and its Undo; Undo says which halves stay", async () => {
+		const h = getDb();
+		const cats = h.db.select().from(schema.categories).all();
+		const own = await createAccount(h, { ownerId: alice.id, type: 'bank', name: 'My bank', currency: 'INR', openingPaise: 0, openingDate: TODAY });
+		// Every payee the file gives a category, remembered here under one it wouldn't pick.
+		const inFile = [...new Set(budget.rows.filter((r) => r.categoryId && r.payeeId).map((r) => budget.payees.find((p) => p.id === r.payeeId)?.name))].filter((n): n is string => !!n).slice(0, 5);
+		expect(inFile.length).toBeGreaterThan(2);
+		const travel = cats.find((c) => c.name === 'Travel')!;
+		for (const payeeName of inFile) await createTransaction(h, { userId: alice.id }, { accountId: own.id, date: TODAY, amountPaise: -10_00, payeeName, categoryId: travel.id });
+		const remembered = () => h.db.select().from(schema.userPayee).where(eq(schema.userPayee.userId, alice.id)).all().filter((r) => r.lastCategoryId === travel.id).length;
+		const was = remembered();
+		expect(was).toBe(inFile.length);
+
+		const r = await runImport(h, alice.id, budget, 'again.zip', defaultChoices(previewImport(h, alice.id, budget)));
+		expect(remembered()).toBe(was);
+
+		await createTransfer(h, { userId: alice.id }, { fromId: byName('Cash').id, toId: own.id, amountPaise: 700_00, date: TODAY });
+		expect(undoCheck(h, alice.id, r.importId)).toEqual({ refusal: null, typedSince: 1, halvesKept: 1 });
+		undoImport(h, alice.id, r.importId);
+		expect(remembered()).toBe(was);
+		expect(rowsOf(own.id).filter((x) => x.amountPaise === 700_00 && x.transferPartnerId === null)).toHaveLength(1);
 	});
 });

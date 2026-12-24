@@ -9,6 +9,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
+import Database from 'better-sqlite3';
 import { createDb } from '../src/lib/server/db/client';
 import { allStatements } from '../src/lib/server/db/migrate';
 import type { Db } from '../src/lib/server/db/client';
@@ -125,6 +126,25 @@ describe('session', () => {
 		const a = await createSession(db, 'u1', SESSION_CFG);
 		const b = await createSession(db, 'u1', SESSION_CFG);
 		expect(a.sessionId).not.toBe(b.sessionId);
+	});
+
+	it('a full disk: a live session still opens pages, an expired one is still refused, another failure is thrown', async () => {
+		const { db, sqlite } = freshDb();
+		db.insert(schema.users).values({ id: 'u1', displayName: 'U', username: 'u1', role: 'member' }).run();
+		const start = new Date('2024-01-01T00:00:00Z');
+		const live = await createSession(db, 'u1', SESSION_CFG, start);
+		let code = 'SQLITE_FULL';
+		sqlite.function('refuse', () => {
+			throw new Database.SqliteError('refused', code);
+		});
+		sqlite.exec('CREATE TEMP TRIGGER no_update BEFORE UPDATE ON sessions BEGIN SELECT refuse(); END');
+		sqlite.exec('CREATE TEMP TRIGGER no_delete BEFORE DELETE ON sessions BEGIN SELECT refuse(); END');
+
+		const nextDay = new Date(start.getTime() + DAY_MS);
+		expect((await validateSession(db, live.token, SESSION_CFG, nextDay))?.id).toBe('u1');
+		expect(await validateSession(db, live.token, SESSION_CFG, new Date(start.getTime() + 8 * DAY_MS))).toBeNull();
+		code = 'SQLITE_CORRUPT';
+		await expect(validateSession(db, live.token, SESSION_CFG, nextDay)).rejects.toThrow('refused');
 	});
 
 	it('invalidateSession hard-deletes the session (logout)', async () => {

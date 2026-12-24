@@ -3,7 +3,7 @@
  * `06 Aug` (year appended outside the current year), timestamps use the date part.
  */
 import { describe, expect, it } from 'vitest';
-import { formatDate, formatDateShort, parseDate } from '../src/lib/dates';
+import { formatDate, formatDateShort, formatDay, parseDate } from '../src/lib/dates';
 
 describe('formatDate', () => {
 	it('renders day month-abbrev year with no leading zero', () => {
@@ -26,6 +26,16 @@ describe('formatDateShort', () => {
 	it('keeps the year outside the current year', () => {
 		expect(formatDateShort('2025-08-06', '2026-10-02')).toBe('06 Aug 25');
 		expect(formatDateShort('2027-01-01', '2026-10-02')).toBe('01 Jan 27');
+	});
+});
+
+describe('formatDay (the day headings on a phone)', () => {
+	it('says Today, else the weekday and day, with the year when it is another', () => {
+		expect(formatDay('2026-10-14', '2026-10-14')).toBe('Today');
+		expect(formatDay('2026-10-13', '2026-10-14')).toBe('Tue, 13 Oct');
+		expect(formatDay('2026-11-07', '2026-10-14')).toBe('Sat, 7 Nov');
+		expect(formatDay('2024-02-29', '2026-10-14')).toBe('Thu, 29 Feb 2024');
+		expect(formatDay('soon', '2026-10-14')).toBe('soon');
 	});
 });
 

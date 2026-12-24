@@ -25,6 +25,7 @@
 	import { tick } from 'svelte';
 	import { cn, selectFromStart } from '$lib/utils';
 	import type { PayeeOption } from '$lib/transfer-targets';
+	import { matchRank as rank } from '$lib/match';
 	import { TEXT_LIMITS } from '$lib/text-limits';
 
 	let {
@@ -82,13 +83,6 @@
 	const items = $derived(options.map((o): Item => (typeof o === 'string' ? { label: o, value: o } : o)));
 	// With transfer lines the payees get a heading of their own (Actual's "Payees").
 	const grouped = $derived(items.some((i) => i.group));
-	function rank(label: string, q: string): number {
-		const l = label.toLowerCase();
-		if (l === q) return 0;
-		if (l.startsWith(q)) return 1;
-		if (l.split(/[\s&/(-]+/u).some((w) => w.startsWith(q))) return 2;
-		return 3;
-	}
 	const typed = $derived(value.trim());
 	// The list opens on focus showing every payee (Actual); typing filters it.
 	let filtering = $state(false);
@@ -204,8 +198,9 @@
 			pointerDown = false;
 		}}
 		onmousedown={() => {
-			pointerDown = true;
-			if (document.activeElement === inputRef && !open) {
+			// On the focused field no focus event follows, so the flag stays off (as PickCombobox).
+			if (document.activeElement !== inputRef) pointerDown = true;
+			else if (!open) {
 				filtering = false;
 				active = -1;
 				open = true;

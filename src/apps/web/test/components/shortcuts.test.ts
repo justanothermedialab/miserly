@@ -55,6 +55,13 @@ describe('globalAccelerator', () => {
 		expect(globalAccelerator(key(document.getElementById('i')!, 'z', { ctrlKey: true }), h)).toBe(false);
 		expect(globalAccelerator(key(document.getElementById('m')!, 'z', { ctrlKey: true }), h)).toBe(true);
 		expect(undo).toHaveBeenCalledTimes(1);
+		// The message over the page comes after the page's own, and is the newer one.
+		document.body.insertAdjacentHTML('beforeend', '<button id="u2" data-undo>Undo</button>');
+		const newer = vi.fn();
+		document.getElementById('u2')!.addEventListener('click', newer);
+		globalAccelerator(key(document.getElementById('m')!, 'z', { ctrlKey: true }), h);
+		expect([undo.mock.calls.length, newer.mock.calls.length]).toEqual([1, 1]);
+		document.getElementById('u2')!.remove();
 		document.getElementById('u')!.remove();
 		expect(globalAccelerator(key(document.getElementById('m')!, 'z', { ctrlKey: true }), h)).toBe(false);
 	});

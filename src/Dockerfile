@@ -4,15 +4,11 @@
 #   docker build -f src/Dockerfile -t miserly src/
 # ---------------------------------------------------------------------------
 
-# ---- Stage 1: builder (compiles native deps + builds the SvelteKit server) ----
+# ---- Stage 1: builder (builds the SvelteKit server) ----
 FROM node:24-bookworm-slim AS builder
 
-# node-gyp toolchain for better-sqlite3's native build. @node-rs/argon2 ships a
-# prebuilt N-API binary and needs no compiler.
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends python3 make g++ \
-  && rm -rf /var/lib/apt/lists/*
-
+# No compiler: better-sqlite3 (since 13) and @node-rs/argon2 both ship N-API binaries for
+# linux x64 and arm64.
 ENV CI=true
 RUN corepack enable && corepack prepare pnpm@10.15.0 --activate
 
@@ -27,8 +23,6 @@ COPY apps/web ./apps/web
 
 # Install ONLY the web subgraph (web + @miserly/core) — never the desktop
 # package's Electron toolchain (apps/desktop isn't even copied into this image).
-# onlyBuiltDependencies (pnpm-workspace.yaml) approves better-sqlite3 + argon2
-# native builds during install.
 RUN pnpm install --frozen-lockfile --filter=@miserly/web...
 
 # Build the adapter-node server (emits apps/web/build/), then produce a

@@ -12,15 +12,16 @@
 export type NumberSystem = 'indian' | 'western';
 export type ForeignGrouping = 'preference' | 'native-locale';
 export type Theme = 'system' | 'light' | 'dark' | 'black';
-/** The curated accent colours (SET1 RD6): Ink (default),
- *  Gold, the person's own Windows accent (desktop only), Teal and Lime. */
-export type Accent = 'ink' | 'gold' | 'windows' | 'teal' | 'lime';
-export const ACCENTS: readonly Accent[] = ['ink', 'gold', 'windows', 'teal', 'lime'];
+/** The curated accent colours (SET1 RD6), in the order Settings shows them: the person's own
+ *  Windows accent (desktop only), Ink (default), Gold, Windows' default blue, Teal and Lime. */
+export type Accent = 'windows' | 'ink' | 'gold' | 'blue' | 'teal' | 'lime';
+export const ACCENTS: readonly Accent[] = ['windows', 'ink', 'gold', 'blue', 'teal', 'lime'];
 
-/** A stored accent, the retired choices mapped to the one that took their slot (blue and indigo to
- *  teal, purple, plum and coral to lime: the column is plain text, so no migration), anything else to Ink. */
+/** A stored accent, the retired choices mapped to the one that took their slot (indigo to teal,
+ *  purple, plum and coral to lime: the column is plain text, so no migration), anything else to Ink.
+ *  Blue is a choice again (Windows' default #0078d4). */
 export function normalizeAccent(a: string | null | undefined): Accent {
-  if (a === 'blue' || a === 'indigo') return 'teal';
+  if (a === 'indigo') return 'teal';
   if (a === 'purple' || a === 'plum' || a === 'coral') return 'lime';
   return (ACCENTS as readonly string[]).includes(a ?? '') ? (a as Accent) : 'ink';
 }

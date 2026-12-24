@@ -18,6 +18,7 @@ const LABELS: Record<string, string> = {
 	inbox: 'To categorize',
 	categories: 'Categories',
 	payees: 'Payees',
+	search: 'Search',
 	signin: 'Sign in',
 	setup: 'Set up',
 	'change-password': 'Change password'
@@ -53,6 +54,7 @@ export function trailFor(
 	let name = dataCrumb ?? second;
 	if (!dataCrumb && first === 'sections') name = sectionLabel(second);
 	else if (!dataCrumb && first === 'accounts') name = 'Account';
+	if (first === 'settings' && !dataCrumb) name = segs.length > 2 ? 'Member' : ({ members: 'Members', rates: 'Currency rates', import: 'Import from Actual' }[second] ?? second);
 	if (first === 'accounts' && dataSection) return { name, parent: dataSection, ancestors: [parent, dataSection] };
 	return { name, parent, ancestors: [parent] };
 }

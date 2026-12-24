@@ -15,17 +15,21 @@
 -->
 <script lang="ts">
 	import { NET_INVESTED } from '$lib/reports/labels';
-	import { savingsRate, savingsRateText, savingsRateCsv } from '$lib/reports/savings-rate';
+	import { averagedMonths, monthlyAverage } from '$lib/reports/average';
+	import { savingsRate, savingsRateText } from '$lib/reports/savings-rate';
+	import { cashflowCsv, netWorthCsv, spendGroupsOf, spendRowsOf, spendSeriesOf, spendingCsv } from '$lib/reports/view';
 	import Tooltip from '$lib/components/Tooltip.svelte';
 	import Figure from '$lib/components/Figure.svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { PageHeader, Section, TableFrame } from '$lib/components/layout';
 	import EmptyState from '$lib/components/EmptyState.svelte';
+	import PhoneReports from '$lib/components/phone/PhoneReports.svelte';
+	import { usePhone } from '$lib/phone-context.svelte';
 	import { formatDate, formatDateShort, monthName, monthShort } from '$lib/dates';
 	import { formatPercent, formatShare, toneClass, spendToneClass, levelToneClass, flowToneClass } from '$lib/format';
 	import { useMoney } from '$lib/format-context';
-	import { rankCss, OTHER_COLOUR } from '$lib/swatches';
+	import { OTHER_COLOUR } from '$lib/swatches';
 	import { moduleColour, sectionLabel } from '$lib/modules';
 	import { presetHint, presetLabel, presetsFor, type Preset } from '$lib/reports/period';
 	import StackedBars from '$lib/components/StackedBars.svelte';
@@ -35,7 +39,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Popover } from 'bits-ui';
 	import { ChevronDown, Download } from '@lucide/svelte';
-	import { downloadCsv, rupees } from '$lib/register/csv';
+	import { downloadCsv } from '$lib/register/csv';
 	import { rowLink } from '$lib/row-link';
 	import type { PageData } from './$types';
 	/** A drill's row (both drills return the same shape). */
@@ -45,7 +49,7 @@
 	// focus them, or the click looks like it did nothing.
 	afterNavigate(({ from }) => {
 		const q = new URL(location.href).searchParams;
-		if (!from || !(q.get('cat') || q.get('flow'))) return;
+		if (!from || phone.current || !(q.get('cat') || q.get('flow'))) return;
 		void tick().then(() => {
 			const drill = document.getElementById('report-drill');
 			drill?.scrollIntoView({ block: 'start' });
@@ -55,6 +59,7 @@
 
 	let { data }: { data: PageData } = $props();
 	const m = useMoney();
+	const phone = usePhone();
 
 	const TABS = [
 		{ key: 'spending', label: 'Spending' },
@@ -104,71 +109,27 @@
 		return `?${params.toString()}`;
 	}
 
-	// The caption starts where the data does (a 12-month window over 10 months of ledger says so).
-	const shownFrom = $derived(data.earliest && data.earliest > data.period.from ? data.earliest : data.period.from);
+	// The caption starts where the data does (a 12-month window over 10 months of ledger says so); a
+	// period that ended before the data began reads as picked, not from its later start back to its end.
+	const shownFrom = $derived(
+		data.earliest && data.earliest > data.period.from && data.earliest <= data.period.to ? data.earliest : data.period.from
+	);
 	const periodText = $derived(`${formatDate(shownFrom)} to ${formatDate(data.period.to < data.todayIso ? data.period.to : data.todayIso)}`);
 	const trackingBegan = $derived(data.earliest ? `${monthName(data.earliest)} ${data.earliest.slice(0, 4)}` : null);
 
 	// ── Spending ───────────────────────────────────────────────────────────────
-	const TOP = 7;
 	const byPayee = $derived(data.tab === 'spending' && data.by === 'payee');
 	/** The open view's figures, by category or by payee (R2 RD13); both have the same totals. */
 	const spend = $derived(data.tab === 'spending' ? (data.byMonth ?? data.byPayee) : null);
-	/** One row per category or payee; `none` is Uncategorized or No payee (a grey of its own, no rank). */
-	type SpendRow = { id: string; name: string; groupId: string; groupName: string; byMonth: number[]; totalPaise: number; none: boolean };
-	const spendRows = $derived.by((): SpendRow[] => {
-		if (data.tab !== 'spending') return [];
-		if (data.byPayee)
-			return data.byPayee.payees.map((p) => ({ id: p.payeeId, name: p.name, groupId: '', groupName: '', byMonth: p.byMonth, totalPaise: p.totalPaise, none: p.payeeId === '__no_payee__' }));
-		return (data.byMonth?.categories ?? []).map((c) => ({
-			id: c.categoryId,
-			name: c.name,
-			groupId: c.groupId,
-			groupName: c.groupName,
-			byMonth: c.byMonth,
-			totalPaise: c.totalPaise,
-			none: c.categoryId === '__uncategorized__'
-		}));
-	});
+	const spendRows = $derived(data.tab === 'spending' ? spendRowsOf(data.byMonth, data.byPayee) : []);
 	/** A row's drill: its category's or its payee's transactions, in one month or the whole range. */
 	const drillHref = (id: string, month?: string) => href(byPayee ? { payee: id, month } : { cat: id, month });
-	const spendSeries = $derived.by(() => {
-		if (!spend) return [];
-		const positive = spendRows.filter((c) => c.totalPaise > 0);
-		const top = positive.slice(0, TOP);
-		const rest = positive.slice(TOP);
-		// Colours by rank in this chart (R2 RD8 amended: Simplifi's and YNAB's way), so the
-		// biggest seven never share a colour; Uncategorized keeps a dark grey of its own (not a swatch,
-		// not Other's light grey) and takes no rank.
-		let rank = 0;
-		const series: { id?: string; name: string; color: string; values: number[]; parts?: { name: string; values: number[] }[] }[] = top.map((c) => ({
-			id: c.id,
-			name: c.name,
-			color: c.none ? 'var(--text-muted)' : rankCss(rank++),
-			values: c.byMonth
-		}));
-		if (rest.length > 0)
-			series.push({
-				name: 'Other',
-				color: OTHER_COLOUR,
-				values: spend.months.map((_, i) => rest.reduce((s, c) => s + (c.byMonth[i] ?? 0), 0)),
-				parts: rest.map((c) => ({ name: c.name, values: c.byMonth }))
-			});
-		return series;
-	});
+	const spendSeries = $derived(spend ? spendSeriesOf(spendRows, spend.months) : []);
 	// Table rows grouped by category group (R2 RD1), groups by their total; payees are one list.
-	const spendGroups = $derived.by(() => {
-		if (!spend) return [];
-		const groups = new Map<string, { name: string; total: number; rows: SpendRow[] }>();
-		for (const c of spendRows) {
-			const g = groups.get(c.groupId) ?? { name: c.groupName, total: 0, rows: [] };
-			g.total += c.totalPaise;
-			g.rows.push(c);
-			groups.set(c.groupId, g);
-		}
-		return [...groups.values()].sort((a, b) => b.total - a.total);
-	});
-	const avg = (total: number, n: number) => (n > 0 ? Math.round(total / n) : 0);
+	const spendGroups = $derived(spend ? spendGroupsOf(spendRows) : []);
+	/** The months the average counts: a month still running stays out (R2 RD14). */
+	const counted = $derived(averagedMonths(spend?.months ?? [], data.todayIso));
+	const avg = (byMonth: readonly number[]) => monthlyAverage(byMonth, counted);
 	const previous = $derived(data.tab === 'spending' ? data.previous : { totalPaise: 0, label: '', complete: false });
 	const spendDiff = $derived(spend ? spend.totalPaise - previous.totalPaise : 0);
 	// By id, not name: a payee may share a name with a category or be called "Other".
@@ -209,46 +170,18 @@
 	function exportCsv() {
 		const tab = TABS.find((t) => t.key === data.tab)?.label ?? 'Report';
 		const name = `${tab} ${shownFrom} to ${data.period.to < data.todayIso ? data.period.to : data.todayIso}.csv`;
-		if (spend) {
-			const months = spend.months;
-			// One month: no month columns or average, as on screen (they'd repeat Total).
-			const perMonth = (vals: number[], total: number) => (months.length > 1 ? [...vals.map(rupees), rupees(avg(total, months.length))] : []);
-			// By payee: one Payee column in place of Group and Category (R2 RD13).
-			const head = byPayee ? ['Payee'] : ['Group', 'Category'];
-			downloadCsv(byPayee ? name.replace(/^Spending /u, 'Spending by payee ') : name, [
-				[...head, ...(months.length > 1 ? [...months, 'Avg / month'] : []), 'Share %', 'Total'],
-				...spendGroups.flatMap((g) =>
-					g.rows.map((c) => [
-						...(byPayee ? [] : [g.name]),
-						c.name,
-						...perMonth(c.byMonth, c.totalPaise),
-						spend.totalPaise > 0 ? Math.round((c.totalPaise / spend.totalPaise) * 1000) / 10 : null,
-						rupees(c.totalPaise)
-					])
-				),
-				['Total', ...(byPayee ? [] : ['']), ...perMonth(spend.monthTotals, spend.totalPaise), 100, rupees(spend.totalPaise)]
-			]);
-		} else if (cash) {
-			// R3 RD16: the same rate as on screen, a plain number; an empty cell without income.
-			downloadCsv(name, [
-				['Month', 'Income', 'Spending', 'Net', 'Saved %', NET_INVESTED],
-				...cash.bins.map((b) => [b.month, rupees(b.incomePaise), rupees(b.expensePaise), rupees(b.netPaise), savingsRateCsv(b.incomePaise, b.netPaise), rupees(b.investedPaise)]),
-				['Total', rupees(cash.totalIncomePaise), rupees(cash.totalExpensePaise), rupees(cash.netPaise), savingsRateCsv(cash.totalIncomePaise, cash.netPaise), rupees(cash.totalInvestedPaise)]
-			]);
-		} else if (nw) {
-			downloadCsv(name, [
-				['Section', ...nw.dates],
-				...nw.classes.map((c) => [sectionLabel(c.type), ...c.values.map(rupees)]),
-				['Net worth', ...nw.netWorth.map(rupees)],
-				['Change', ...nw.netWorth.map((v, i) => (i === 0 ? null : rupees(v - (nw.netWorth[i - 1] ?? 0))))]
-			]);
-		}
+		if (spend) downloadCsv(byPayee ? name.replace(/^Spending /u, 'Spending by payee ') : name, spendingCsv(spend, spendRows, byPayee, counted));
+		else if (cash) downloadCsv(name, cashflowCsv(cash));
+		else if (nw) downloadCsv(name, netWorthCsv(nw));
 	}
 
 	const nwFirst = $derived(nw?.netWorth[0] ?? 0);
 	const nwLast = $derived(nw?.netWorth[(nw?.netWorth.length ?? 1) - 1] ?? 0);
 </script>
 
+{#if phone.current}
+	<PhoneReports {data} onexport={exportCsv} />
+{:else}
 <PageHeader title="Reports" />
 
 <!-- Named tabs (R1 RD5): links, so each report has its own URL. -->
@@ -272,7 +205,7 @@
 
 <!-- One toolbar row: the range, More and the period. -->
 <div class="mt-3 flex min-h-8 flex-wrap items-center gap-control">
-	<nav aria-label="Range" class="inline-flex gap-0.5 rounded-control border border-border bg-card-2 p-0.75">
+	<nav aria-label="Range" class="inline-flex gap-0.5 rounded-control border border-border bg-card-2 p-0.75 phone:max-w-full phone:overflow-x-auto phone:whitespace-nowrap">
 		{#each MAIN as p (p)}
 			<Tooltip label={presetHint(p, data.yearStart) ?? ''} disabled={!presetHint(p, data.yearStart)}>
 			{#snippet child({ props })}<a
@@ -367,7 +300,7 @@
 		<!-- The exact figure only when the headline is compact (it repeated itself, ACTUAL-PARITY #19). -->
 		{#if m.compact}<span class="num text-body text-text-muted">{m.money(spend.totalPaise)} spent</span>{/if}
 		<span class="flex-1"></span>
-		{#if multi}<span class="text-body text-text-muted"><span class="num">{m.money(avg(spend.totalPaise, months.length))}</span> a month on average</span>{/if}
+		{#if multi}<span class="text-body text-text-muted"><span class="num">{m.money(avg(spend.monthTotals))}</span> a month on average{#if counted < months.length}, without {monthName(months.at(-1)!)}{/if}</span>{/if}
 	</div>
 	<div class="text-body">
 		{#if !previous.complete}
@@ -429,7 +362,7 @@
 										<!-- A month's figure lists that month's rows (item 2.5: it listed the whole range). -->
 										<td class="num {v ? '' : 'text-text-muted'}">{#if v}<a href={drillHref(c.id, months[i])} class="hover:underline" aria-label={`${c.name}, ${monthShort(months[i]!)}: ${wholeMoney(v)}`}>{wholeMoney(v)}</a>{:else}–{/if}</td>
 									{/each}
-									<td class="num text-text-muted">{wholeMoney(avg(c.totalPaise, months.length))}</td>
+									<td class="num text-text-muted">{wholeMoney(avg(c.byMonth))}</td>
 								{/if}
 								<td class="num text-text-muted">{spend.totalPaise > 0 ? formatPercent(c.totalPaise / spend.totalPaise) : '–'}</td>
 								<td class="num">{wholeMoney(c.totalPaise)}</td>
@@ -440,7 +373,7 @@
 						<td>Total</td>
 						{#if multi}
 							{#each spend.monthTotals as v, i (i)}<td class="num {spendToneClass(v)}">{wholeMoney(v)}</td>{/each}
-							<td class="num {spendToneClass(spend.totalPaise)}">{wholeMoney(avg(spend.totalPaise, months.length))}</td>
+							<td class="num {spendToneClass(spend.totalPaise)}">{wholeMoney(avg(spend.monthTotals))}</td>
 						{/if}
 						<td class="num">100%</td>
 						<td class="num {spendToneClass(spend.totalPaise)}">{wholeMoney(spend.totalPaise)}</td>
@@ -561,6 +494,8 @@
 		</TableFrame>
 	{/if}
 {/if}
+{/if}
+
 {/if}
 
 {#snippet drillList(name: string, transactions: ReportTransaction[], closeHref: string)}

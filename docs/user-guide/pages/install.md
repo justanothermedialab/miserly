@@ -5,8 +5,8 @@ sidebar:
 ---
 
 Miserly comes two ways: a Windows app, from the Microsoft Store or as a portable zip, and a
-Docker image for a home server that you open in a desktop browser, such as Edge, Chrome or
-Firefox. Phones aren't supported yet.
+Docker image for a home server that you open in a browser, on a computer or on a phone. The
+Windows app can't be opened from a phone; for that you need the Docker image.
 
 ## Windows
 
@@ -27,9 +27,9 @@ Windows **Settings**, **Apps**, **Installed apps**, then Miserly's **⋯** and *
 
 ### The portable zip
 
-1. Download **Miserly-preview-26.12.0-portable.zip** from
+1. Download **Miserly-preview-26.12.1-portable.zip** from
    [Releases](https://github.com/justanothermedialab/miserly/releases).
-2. Right-click **Miserly-preview-26.12.0-portable.zip** and choose **Extract All**, then
+2. Right-click **Miserly-preview-26.12.1-portable.zip** and choose **Extract All**, then
    **Extract**. Pick a place you'll keep, such as Documents. Don't run Miserly from inside the
    zip without extracting it: it won't start.
 3. Open the extracted **Miserly** folder and double-click **Miserly.exe**.
@@ -47,7 +47,7 @@ internet.
 
 Everything Miserly keeps is in the **data** folder next to **Miserly.exe**. Keep the two
 together. Moving or copying the whole **Miserly** folder takes your data with it. Deleting the
-folder deletes your data. See [Your data](your-data.md) for backups.
+folder deletes your data, and the backups in it. See [Backups](your-data.md#backups).
 
 #### Updating to a newer version
 
@@ -58,17 +58,23 @@ folder deletes your data. See [Your data](your-data.md) for backups.
 4. Open the new **Miserly.exe**. When you're happy, delete the old folder.
 
 If a new version needs to change how your data is stored, it copies the file first, and if the
-change fails it puts the copy back and stops. Keep your own backups anyway.
+change fails it puts the copy back and stops. The [daily backups](your-data.md#backups) are in the
+**data** folder too.
 
 #### Removing it
 
 Close Miserly and delete the **Miserly** folder. That removes the app and your data, so copy
 the **data** folder somewhere first if you might want it back.
 
+### A narrow window
+
+You can make the window as narrow as a phone, to keep it beside another app. Miserly then changes
+to its [phone layout](phone.md#finding-your-way). Drag it wider to change back.
+
 ## Docker
 
-Docker runs Miserly on a home server, and you open it in a desktop browser such as Edge, Chrome
-or Firefox. There are two ways. Both use the published image,
+Docker runs Miserly on a home server, and you open it in a browser such as Edge, Chrome or
+Firefox. There are two ways to start it. Both use the published image,
 `ghcr.io/justanothermedialab/miserly`.
 
 ### Quick start: one command
@@ -190,3 +196,8 @@ network, and your sign-in is never sent to other apps on the same machine.
 `docker-compose.yml` to `"3000:3000"` and set `ORIGIN=http://<machine name>:3000`. It works,
 but your password and session cross the network unencrypted, so anyone who can see that traffic
 could sign in as you.
+
+### On your phone
+
+Once your phone can reach Miserly on your network, open the same address in its browser. See
+[On your phone](phone.md).

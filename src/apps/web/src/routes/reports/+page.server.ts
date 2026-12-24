@@ -27,10 +27,12 @@ import {
 	payeeTransactions,
 	flowTransactions,
 	earliestActivityDate,
+	monthToDateSpending,
 	UNCATEGORIZED_KEY,
 	NO_PAYEE_KEY,
 } from '$lib/server/reports';
 import { netWorthByClass } from '$lib/server/dashboard';
+import { PHONE_COOKIE } from '$lib/phone-context.svelte';
 import { resolvePeriod, previousPeriod, PRESETS, type Preset, type ResolvedPeriod } from '$lib/reports/period';
 import { today, formatDate } from '@miserly/core';
 import { appClock } from '$lib/server/clock';
@@ -61,7 +63,17 @@ function parsePreset(raw: string | null, tab: ReportTab): Preset {
 	return tab === 'networth' ? 'last12m' : 'last6m';
 }
 
-export const load: PageServerLoad = async ({ locals, url }) => {
+/** A phone opens the table and a drill as pages of their own: their name in its bar, and the way back. */
+function phoneBar(url: URL, name: string | null) {
+	const table = url.searchParams.get('table') === '1';
+	if (!table && name === null) return undefined;
+	const back = new URLSearchParams(url.searchParams);
+	for (const k of ['cat', 'payee', 'flow', 'month', 'table']) back.delete(k);
+	return { title: name ?? TAB_NAMES[parseTab(url.searchParams.get('report'))], back: { label: 'Reports', href: `/reports${back.size > 0 ? `?${back}` : ''}` } };
+}
+const TAB_NAMES: Record<ReportTab, string> = { spending: 'Spending', income: 'Income and spending', networth: 'Net worth' };
+
+export const load: PageServerLoad = async ({ locals, url, cookies }) => {
 	const user = locals.user;
 	if (!user) throw redirect(303, '/signin'); // defense-in-depth; hooks already guarantees this
 
@@ -110,12 +122,12 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 						name: (flow === 'income' ? 'Income' : 'Spending') + (within.label ? `, ${within.label}` : ''),
 						transactions: await flowTransactions(db, user.id, within, flow)
 					};
-		return { tab: 'income' as const, period, earliest, todayIso, cashflow, drill };
+		return { tab: 'income' as const, period, earliest, todayIso, cashflow, drill, phoneBar: phoneBar(url, flow === null ? null : flow === 'income' ? 'Income' : 'Spending') };
 	}
 
 	if (tab === 'networth') {
 		const networth = await netWorthByClass(db, user.id, range);
-		return { tab: 'networth' as const, period, earliest, todayIso, networth };
+		return { tab: 'networth' as const, period, earliest, todayIso, networth, phoneBar: phoneBar(url, null) };
 	}
 
 	// Spending: the months, the previous period's total (for the comparison in words), the
@@ -123,10 +135,12 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	// By payee (R2 RD13) reads the same rows, so the previous total is the same either way.
 	const by = url.searchParams.get('by') === 'payee' ? ('payee' as const) : ('category' as const);
 	const prev = previousPeriod(range);
-	const [byMonth, byPayee, previous] = await Promise.all([
+	const [byMonth, byPayee, previous, mtd] = await Promise.all([
 		by === 'category' ? spendingByCategoryByMonth(db, user.id, shown) : null,
 		by === 'payee' ? spendingByPayeeByMonth(db, user.id, shown) : null,
-		spendingByCategory(db, user.id, { from: prev.from, to: prev.to })
+		spendingByCategory(db, user.id, { from: prev.from, to: prev.to }),
+		// A phone shows this month alone, beside last month by the same day (the Dashboard's figure).
+		cookies?.get(PHONE_COOKIE) === '1' ? monthToDateSpending(db, user.id) : null
 	]);
 	// "Tracking began in …" instead of a comparison when the ledger starts inside the previous window.
 	const previousComplete = earliest !== null && earliest <= prev.from;
@@ -167,6 +181,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		byMonth,
 		byPayee,
 		previous: { totalPaise: previous.totalPaise, label: prev.label, complete: previousComplete },
-		drill
+		drill,
+		lastMonthByThisDay: mtd?.lastMonthByThisDay ?? null,
+		phoneBar: phoneBar(url, drill === null ? null : monthLabel ? drill.name.slice(0, -monthLabel.length) : drill.name)
 	};
 };

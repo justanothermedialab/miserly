@@ -5,7 +5,7 @@
 <script lang="ts">
 	let props: {
 		thisMonth: number[];
-		lastMonth: number[];
+		lastMonth: number[] | null;
 		thisLabel: string;
 		lastLabel: string;
 		average?: number[] | null;

@@ -7,7 +7,7 @@ import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getDb } from '$lib/server/db/instance';
 import { inboxPage } from '$lib/server/transactions';
-import { cursorText, parseCursor } from '$lib/server/dashboard';
+import { cursorText, parseCursor } from '$lib/server/feed-order';
 import { pageSize } from '$lib/list-pages';
 
 export const GET: RequestHandler = async ({ locals, url }) => {

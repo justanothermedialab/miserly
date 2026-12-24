@@ -359,12 +359,11 @@ export async function listPayeesFor(db: AppDb, userId: string): Promise<PayeeRow
           .select()
           .from(schema.payees)
           .where(and(inArray(schema.payees.id, earned), live))
-          .orderBy(asc(schema.payees.displayName))
           .all();
   const own = ownUnusedPayeeIds(db, userId);
-  if (own.length === 0) return used;
-  const extra = db.select().from(schema.payees).where(and(inArray(schema.payees.id, own), live)).all();
-  return [...used, ...extra].sort((a, b) => (a.displayName < b.displayName ? -1 : a.displayName > b.displayName ? 1 : 0));
+  const extra = own.length === 0 ? [] : db.select().from(schema.payees).where(and(inArray(schema.payees.id, own), live)).all();
+  // As a person reads them: by letter alone, capitals first put DMart before Decathlon.
+  return [...used, ...extra].sort((a, b) => BY_NAME.compare(a.displayName, b.displayName));
 }
 
 /**
@@ -531,6 +530,9 @@ export async function payeeAutocomplete(
     .all();
   return rows.map((r) => ({ id: r.id, displayName: r.displayName }));
 }
+
+/** Made once: a new one for each comparison is slow over thousands of payees. */
+const BY_NAME = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
 
 /** Escape LIKE wildcards in a user query so they match literally (ESCAPE '\'). */
 function escapeLike(s: string): string {

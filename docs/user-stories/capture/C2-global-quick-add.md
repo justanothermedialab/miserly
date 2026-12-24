@@ -151,6 +151,9 @@ machinery as C1** and must not diverge.
    this kind of entry** (expense, income, transfer), else the first bank account, never a holding for
    an expense. The account list is grouped by section (S1 RD7). With "Add another" on, each save shows a
    short confirmation naming what was saved.
+   **Amended 2026-12-22:** with nothing used yet on a device, it starts on your own first bank account, never
+   on a shared one while you have another: the others would see a purchase you hadn't meant for them. On a phone the
+   Account row says "shared".
 7. **Quick Add works like the register: no Expense / Income / Transfer tabs** (2026-10-20;
    replaces the earlier design's tabs, which came from mobile trackers). The dialog has the
    register's two amount fields side by side (Withdrawal and Deposit, or Charge and Payment on a card

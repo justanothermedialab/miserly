@@ -5,7 +5,7 @@
  * first, never below a minimum.
  */
 import { describe, expect, it } from 'vitest';
-import { dragWidth, fittedWidths, fitToContainer, parseColsCookie, textWidth, type ColumnSpec } from '../src/lib/register/columns.svelte';
+import { dragWidth, fittedWidths, fitToContainer, floorWidth, parseColsCookie, textWidth, type ColumnSpec } from '../src/lib/register/columns.svelte';
 
 const SPECS: ColumnSpec[] = [
 	{ id: 'check', fixed: 40 },
@@ -95,6 +95,16 @@ describe('All transactions at 1232 wide', () => {
 		const fitted = { account: 280, category: 141, notes: 300, outflow: 122, inflow: 122 };
 		expect(fitToContainer(ALL, fitted, 1100)).toEqual({ ...fitted, notes: 171 });
 		expect(fitToContainer(ALL, fitted, 500)).toEqual({ ...fitted, account: 96, category: 96, notes: 80 });
+	});
+});
+
+describe('a table narrower than its columns', () => {
+	it('scrolls sideways before Payee goes: text columns at their minimums, amounts whole, 104 px for Payee', () => {
+		const w = { account: 280, category: 220, notes: 300, outflow: 122, inflow: 122 };
+		expect(floorWidth(SPECS, w)).toBe(40 + 84 + 96 + 104 + 96 + 80 + 122 + 122);
+	});
+	it('fits the smallest desktop window (its table is 811 px), so nothing scrolls there', () => {
+		expect(floorWidth(SPECS, { outflow: 133, inflow: 133 })).toBeLessThan(811);
 	});
 });
 

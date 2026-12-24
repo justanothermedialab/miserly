@@ -85,9 +85,22 @@ export interface MigrationResult {
   readonly version: number;
 }
 
+/** The file has migrations this build doesn't know: a newer Miserly made or opened it. */
+export class NewerDatabaseError extends Error {
+  readonly code = 'MISERLY_NEWER_DB';
+  constructor(dbPath: string) {
+    super(
+      `This data file was last used by a newer version of Miserly. Update Miserly to open it. The file was not changed: ${dbPath}`,
+    );
+    this.name = 'NewerDatabaseError';
+  }
+}
+
 /**
  * Apply all pending migrations to the db at `dbPath`. Returns `{ applied, version }`.
- * `applied` is 0 when the db is already at or beyond the latest version.
+ * `applied` is 0 when the db is already at the latest version. A file from a newer version
+ * is refused (NewerDatabaseError) and left as it was: this build would read and write a schema
+ * it doesn't know.
  */
 export function runMigrations(
   dbPath: string,
@@ -99,7 +112,11 @@ export function runMigrations(
   const sqlite = new Database(dbPath);
   const current = sqlite.pragma('user_version', { simple: true }) as number;
 
-  if (current >= total) {
+  if (current > total) {
+    sqlite.close();
+    throw new NewerDatabaseError(dbPath);
+  }
+  if (current === total) {
     sqlite.close();
     return { applied: 0, version: current };
   }

@@ -107,6 +107,13 @@ export function loadRateTable(db: AppDb): RateTable {
   );
 }
 
+/** What one unit of each currency is worth in base, to put rows in order; never to show or add up. */
+export function rateWeights(db: AppDb): Record<string, number> {
+  const base = baseCurrency(db);
+  const rows = db.select().from(schema.rates).where(and(eq(schema.rates.baseCurrency, base), isNull(schema.rates.deletedAt))).all();
+  return Object.fromEntries(rows.map((r) => [r.currency, r.rateScaled / 10 ** r.scale]));
+}
+
 /** All current rate rows (for the MC3 rate-management surface), sorted by currency. */
 export function listRates(db: AppDb): RateRow[] {
   const rows = db

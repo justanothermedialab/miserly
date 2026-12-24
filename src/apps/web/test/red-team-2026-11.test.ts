@@ -498,7 +498,9 @@ describe("C10 Reports' Invested and a holding's Invested differ on purpose", () 
 		expect(NET_INVESTED).toBe('Net invested');
 		const { readFileSync } = await import('node:fs');
 		const page = readFileSync(new URL('../src/routes/reports/+page.svelte', import.meta.url), 'utf8');
-		expect(page.match(/NET_INVESTED/g)?.length).toBe(4); // the import, the CSV, the headline, the column
+		expect(page.match(/NET_INVESTED/g)?.length).toBe(3); // the import, the headline, the column
+		const shared = readFileSync(new URL('../src/lib/reports/view.ts', import.meta.url), 'utf8');
+		expect(shared.match(/NET_INVESTED/g)?.length).toBe(2); // the import, the CSV (a phone exports the same one)
 		expect(page).not.toMatch(/<th class="num">Invested<\/th>|'Invested'\]|\} invested<\/span>/);
 	});
 });

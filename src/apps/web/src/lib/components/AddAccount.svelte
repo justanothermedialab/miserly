@@ -8,6 +8,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { ADD_ACCOUNT_EVENT } from '$lib/add-account';
+	import { usePhone } from '$lib/phone-context.svelte';
 
 	let mounted = $state(false);
 	let request = $state<{ type: string | null; seq: number } | null>(null);
@@ -27,17 +28,25 @@
 	$effect(() => {
 		const params = page.url.searchParams;
 		if (params.get('add') !== '1') return;
-		fire(params.get('type'));
+		const type = params.get('type');
 		const url = new URL(page.url);
 		url.searchParams.delete('add');
 		url.searchParams.delete('type');
-		void goto(url.pathname + url.search, { replaceState: true, keepFocus: true, noScroll: true });
+		// First the address, then the form: on a phone the form takes a place in the history, and Back from it
+		// must not come to an address that opens it again.
+		void goto(url.pathname + url.search, { replaceState: true, keepFocus: true, noScroll: true }).then(() => fire(type));
 	});
 
+	const phone = usePhone();
 	const body = () => import('./AddAccountBody.svelte');
+	const phoneBody = () => import('./phone/PhoneAddAccount.svelte');
 </script>
 
-{#if mounted}
+{#if mounted && phone.current}
+	{#await phoneBody() then { default: Body }}
+		<Body {request} />
+	{/await}
+{:else if mounted}
 	{#await body() then { default: Body }}
 		<Body {request} />
 	{/await}

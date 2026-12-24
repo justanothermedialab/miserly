@@ -14,6 +14,8 @@ export const LIST_PAGE = 200;
 /** The most rows one page request returns: what a search, sort or export over a whole list asks
  *  for, page after page. */
 export const MAX_PAGE = 2000;
+/** The rows a list is to grow back to at once: set while Back finds its place (phone-scroll.ts), else 0. */
+export const wanted = { rows: 0 };
 /** The most rows a page's first load takes (`?n=`, kept for a link that asks for more). */
 export const MAX_FIRST = 400;
 

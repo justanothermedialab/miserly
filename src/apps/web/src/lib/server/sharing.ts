@@ -28,9 +28,10 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { today, formatDate, parseDate } from '@miserly/core';
 import * as schema from './db/schema';
 import type { Db } from './db/client';
-import { isAccountVisibleTo, sharesFor, SINCE_START, viewerStretches } from './visibility';
+import { inStretches, isAccountVisibleTo, memberStretches, sharesFor, SINCE_START, viewerStretches } from './visibility';
 import { AccountNotFoundError } from './transactions';
 import { appClock } from './clock';
+import { formatDate as formatDisplayDate } from '../dates';
 
 type AppDb = Db['db'];
 
@@ -52,7 +53,11 @@ export class InvalidShareTargetError extends Error {
 
 /** Thrown when a split doesn't name every holder once, or doesn't add to 100 % (H2 RD8). */
 export class InvalidSplitError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** The form's field it is about: the parts, or the date they start on. */
+    readonly field: 'split' | 'from' = 'split',
+  ) {
     super(message);
     this.name = 'InvalidSplitError';
   }
@@ -67,6 +72,8 @@ export interface AccountHolder {
   readonly isOwner: boolean;
   /** The holder's share today in basis points (10,000 = 100 %; H2 RD8). */
   readonly shareBp: number;
+  /** They held it on a day before today, which stays visible to them if it is no longer shared (RD9). */
+  readonly keeps: boolean;
 }
 
 /** The split's state, for the Share flyout: has the owner ever stated one, and from when. */
@@ -168,7 +175,7 @@ export async function listAccountMembers(
     )
     .all();
 
-  const people: Omit<AccountHolder, 'shareBp'>[] = [];
+  const people: Omit<AccountHolder, 'shareBp' | 'keeps'>[] = [];
   if (owner) people.push({ userId: owner.id, username: owner.username, displayName: owner.displayName, isOwner: true });
   // The owner first, then the members by name (not by when they were added).
   for (const m of [...memberRows].sort((a, b) => a.displayName.localeCompare(b.displayName))) {
@@ -177,8 +184,9 @@ export async function listAccountMembers(
   // Each holder's share from their own view of the one rule (`sharesFor`), so the list can never
   // disagree with the figures they see.
   const todayIso = formatDate(today(appClock()));
+  const stretches = memberStretches(db, [accountId]).get(accountId);
   return Promise.all(
-    people.map(async (p) => ({ ...p, shareBp: (await sharesFor(db, p.userId, [accountId])).shareBpOn(accountId, todayIso) })),
+    people.map(async (p) => ({ ...p, keeps: p.isOwner || (stretches?.get(p.userId) ?? []).some((s) => s.from < todayIso), shareBp: (await sharesFor(db, p.userId, [accountId])).shareBpOn(accountId, todayIso) })),
   );
 }
 
@@ -206,7 +214,8 @@ export async function splitState(db: AppDb, viewerId: string, accountId: string)
  * State the split of a shared account from a date (H2 RD8): owner-only; every current holder
  * named once, each 0 to 10,000 basis points, together exactly 10,000. It applies from `from` until
  * the next change; earlier dates keep what they had. A change on a date that already has one
- * replaces it whole (the way to correct a mistake).
+ * replaces it whole (the way to correct a mistake). A date on which someone given a part didn't hold the
+ * account is refused: nobody has a part of the days before they joined, so it was saved and did nothing.
  */
 async function setAccountSharesOne(
   db: AppDb,
@@ -219,9 +228,10 @@ async function setAccountSharesOne(
   try {
     if (formatDate(parseDate(from)) !== from) throw new Error();
   } catch {
-    throw new InvalidSplitError('Choose the date the split starts');
+    throw new InvalidSplitError('Choose the date the split starts', 'from');
   }
-  const holders = (await listAccountMembers(db, actor.userId, accountId)).map((h) => h.userId);
+  const people = await listAccountMembers(db, actor.userId, accountId);
+  const holders = people.map((h) => h.userId);
   if (holders.length < 2) throw new InvalidSplitError('Share the account with someone first');
   const named = Object.keys(split);
   if (named.length !== holders.length || !holders.every((h) => named.includes(h))) {
@@ -234,6 +244,13 @@ async function setAccountSharesOne(
     total += bp;
   }
   if (total !== 10_000) throw new InvalidSplitError(`The shares add up to ${total / 100}%, not 100%`);
+  const stretches = memberStretches(db, [accountId]).get(accountId);
+  for (const h of people) {
+    const held = stretches?.get(h.userId) ?? [];
+    if (h.isOwner || split[h.userId] === 0 || inStretches(held, from)) continue;
+    const joined = held.map((s) => s.from).filter((d) => d > from).sort()[0];
+    if (joined) throw new InvalidSplitError(`${h.displayName} joined on ${formatDisplayDate(joined)}. Choose that date or later.`, 'from');
+  }
 
   return (nowIso) => {
     db.delete(schema.accountShares)

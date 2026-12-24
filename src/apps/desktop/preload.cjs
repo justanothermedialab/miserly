@@ -12,7 +12,8 @@ contextBridge.exposeInMainWorld('miserlyDesktop', {
   // The title bar's "…" menu zoom: +1 / -1 a half step, 0 resets, NaN reads;
   // returns the zoom as a whole percent.
   zoom: (step) => ipcRenderer.sendSync('miserly:zoom', Number(step)),
-  setTitleBarTheme: (isDark, isBlack) => ipcRenderer.send('miserly:titlebar-theme', !!isDark, !!isBlack),
+  // isSystem: the app follows Windows' theme (no choice of its own).
+  setTitleBarTheme: (isDark, isBlack, isSystem) => ipcRenderer.send('miserly:titlebar-theme', !!isDark, !!isBlack, !!isSystem),
   // The person's Windows accent colour, for the "Windows accent" choice.
   accentColor: () => ipcRenderer.sendSync('miserly:accent-color'),
   onAccentColor: (cb) => {

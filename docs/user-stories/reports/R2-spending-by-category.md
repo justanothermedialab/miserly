@@ -262,6 +262,11 @@ unused. The share of each category is the table's Share column (RD6); a segment 
     payee used only on another member's private account never shows. *Why:* the primary user (P1) is a
     data analyst and Actual offers it; it is a second grouping of recorded rows, not
     intelligence.
+14. **The monthly average leaves out a month still running** (2026-12-22, from the
+    phone's set; amends RD6): in the headline, the table's Avg / month and the export. On 14 October
+    the average of May to October is May to September's, and the headline says "without October". On
+    a month's last day it counts; a range of finished months, or of one month, is unchanged. *Why:*
+    half a month in the average made every month look cheaper than it was.
 
 ## Dependencies
 - **Depends on:** R1 (the shared period/window), F2 (groups, categories, kinds — the inclusion rule +

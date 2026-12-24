@@ -49,13 +49,14 @@
  * caller passed a `to` past today (defense in depth atop period.ts's clamp).
  * ============================================================================
  */
-import { and, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { Money, toBase, allModules, today, formatDate, parseDate, compareDates } from '@miserly/core';
 import { appClock } from './clock';
+import { addedSql } from './feed-order';
 import type { PlainDate, RateTable } from '@miserly/core';
 import * as schema from './db/schema';
 import type { Db } from './db/client';
-import { accountsReadableBy, sharesFor, heldRowSql, heldRowCondition, viewerStretches, SINCE_START, SHARE_PERIOD_SQL } from './visibility';
+import { accountsReadableBy, accountsVisibleTo, sharesFor, heldRowSql, heldRowCondition, viewerStretches, SINCE_START, SHARE_PERIOD_SQL } from './visibility';
 import { visibleSharedNames } from './account-names';
 import { sectionedName } from '../transfer-targets';
 import { loadRateTable } from './rates';
@@ -607,7 +608,7 @@ async function drillRows(
          AND t.kind = 'ordinary'
          AND t.date >= @from AND t.date <= @to
          AND ${clause}
-       ORDER BY t.date DESC, t.sequence DESC`,
+       ORDER BY t.date DESC, ${addedSql('t')} DESC, t.sequence DESC, t.id DESC`,
     )
     .all({ viewer: userId, ...ids.params, ...params, from: range.from, to }) as DrillRow[];
   const shares = await sharesFor(db, userId, accounts.map((a) => a.id));
@@ -693,11 +694,15 @@ async function spendingByDay(
   userId: string,
   range: DateRange,
   rateNeeded: Set<string>,
+  /** Only these accounts'; one the viewer can't read leaves nothing. */
+  only?: ReadonlySet<string>,
+  /** Filled with the days that spent something in a currency with no rate: their figure is short. */
+  unratedDays?: Set<string>,
 ): Promise<Map<string, number>> {
   const { db, sqlite } = database;
   const rates = loadRateTable(db);
   const to = clampTo(range, formatDate(today(appClock())));
-  const accounts = await reportingAccounts(db, userId);
+  const accounts = (await reportingAccounts(db, userId)).filter((a) => only === undefined || only.has(a.id));
   const out = new Map<string, number>();
   if (accounts.length === 0 || range.from > to) return out;
   const ids = inList(accounts.map((a) => a.id), 'a');
@@ -720,10 +725,71 @@ async function spendingByDay(
     .all({ viewer: userId, ...ids.params, from: range.from, to }) as (DayRow & ShareCols)[];
   const shares = await sharesFor(db, userId, accounts.map((a) => a.id));
   for (const r of rows) {
-    const base = addConverted(Money.zero(rates.base), -shares.partIn(r.accountId, r.sumPaise, r.sharePeriod), r.currency, rates, rateNeeded);
+    const missing = new Set<string>();
+    const base = addConverted(Money.zero(rates.base), -shares.partIn(r.accountId, r.sumPaise, r.sharePeriod), r.currency, rates, missing);
+    for (const c of missing) {
+      rateNeeded.add(c);
+      unratedDays?.add(r.date);
+    }
     out.set(r.date, (out.get(r.date) ?? 0) + base.paise);
   }
   return out;
+}
+
+/** The accounts whose rows All transactions lists (`activityPage`): visible now, and open. */
+async function listedAccounts(db: AppDb, userId: string): Promise<string[]> {
+  const ids = await accountsVisibleTo(db, userId);
+  if (ids.length === 0) return [];
+  return db.select({ id: schema.accounts.id }).from(schema.accounts).where(and(inArray(schema.accounts.id, ids), eq(schema.accounts.status, 'open'), isNull(schema.accounts.deletedAt))).all().map((a) => a.id);
+}
+
+/** The phone's day headings: what each day cost, and a joint row's own part. */
+export interface DaySpending {
+  /** ISO date to net spending in base; a day without any, or with some in a currency that has no rate, is left out. */
+  readonly days: Record<string, number>;
+  /** A joint account's spending row to the viewer's part of it, a positive figure in the account's currency. */
+  readonly parts: Record<string, number>;
+}
+
+/**
+ * Net spending per day over the window, by the R2 predicate: one account's, or that of every account All
+ * transactions lists. A closed account's rows, and those of one no longer shared, are in the reports but not
+ * in that list, so a day's heading leaves them out: it says what the rows under it add to.
+ */
+export async function daySpending(database: Db, userId: string, range: DateRange, accountId?: string): Promise<DaySpending> {
+  const { db, sqlite } = database;
+  const unrated = new Set<string>();
+  const only = new Set(accountId !== undefined ? [accountId] : await listedAccounts(db, userId));
+  const byDay = await spendingByDay(database, userId, range, new Set(), only, unrated);
+  const days = Object.fromEntries([...byDay].filter(([date, v]) => v !== 0 && !unrated.has(date)));
+  const accounts = (await reportingAccounts(db, userId)).filter((a) => only.has(a.id));
+  const shares = await sharesFor(db, userId, accounts.map((a) => a.id));
+  const joint = accounts.filter((a) => shares.changeDates(a.id).length > 0 || shares.shareBpOn(a.id, range.to) !== 10_000);
+  const parts: Record<string, number> = {};
+  if (joint.length === 0) return { days, parts };
+  const ids = inList(joint.map((a) => a.id), 'a');
+  const rows = sqlite
+    .prepare(
+      `SELECT t.id AS id, t.account_id AS accountId, t.date AS date, t.amount_paise AS paise
+       FROM transactions t
+       JOIN accounts acc           ON acc.id = t.account_id
+       LEFT JOIN categories cat     ON cat.id = t.category_id
+       LEFT JOIN category_groups g  ON g.id   = cat.group_id
+       WHERE t.account_id IN (${ids.sql})
+         AND t.deleted_at IS NULL
+         AND ${FLOW}
+         AND ${HELD}
+         AND t.kind = 'ordinary'
+         AND t.amount_paise < 0
+         AND t.date >= @from AND t.date <= @to
+         AND (g.kind = 'spending' OR ${uncategorisedSpend()})`,
+    )
+    .all({ viewer: userId, ...ids.params, from: range.from, to: range.to }) as { id: string; accountId: string; date: string; paise: number }[];
+  for (const r of rows) {
+    const part = shares.partOn(r.accountId, r.paise, r.date);
+    if (part !== r.paise) parts[r.id] = -part;
+  }
+  return { days, parts };
 }
 
 export interface MonthToDateSpending {

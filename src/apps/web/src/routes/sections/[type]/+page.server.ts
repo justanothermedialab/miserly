@@ -90,6 +90,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 				// Per-row balance stays NATIVE (MC3: native-primary); `currency` drives
 				// the correct symbol so a USD account never renders with a ₹ sign.
 				balancePaise: a.sharePaise,
+				// The whole of a shared account (the phone's "50% of ...").
+				fullPaise: a.balancePaise,
 				currency: a.currency,
 				// Change since the previous month end, native; and the base value of a foreign account (MC3).
 				changePaise: a.sharePaise - part(a.balancePaise - (sinceEnd.get(a.id)?.[1] ?? 0), prevEndIso),

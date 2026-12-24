@@ -14,7 +14,7 @@ import type { Db } from '../src/lib/server/db/client';
 import * as schema from '../src/lib/server/db/schema';
 import { halfEvenPart, sharesFor } from '../src/lib/server/visibility';
 import { dashboardSummary, accountSummary } from '../src/lib/server/dashboard';
-import { spendingByCategory, incomeVsExpense } from '../src/lib/server/reports';
+import { daySpending, spendingByCategory, incomeVsExpense } from '../src/lib/server/reports';
 import { setAccountShares, listAccountMembers, splitState, InvalidSplitError, NotAccountOwnerError } from '../src/lib/server/sharing';
 
 const handles: Db[] = [];
@@ -237,6 +237,25 @@ describe('setAccountShares: the owner states a split (H2 RD8)', () => {
 });
 
 // A fresh database per run: room for the full suite's parallel load (each takes about 1.8 s alone).
+describe('a split can’t start before the member joined', () => {
+	it('is refused with the day they did, unless they are given nothing', async () => {
+		const h = seed();
+		addAccount(h, 'joint', 'alice', 100_000, ['bob', 'carol']);
+		const hold = (userId: string, fromDate: string, toDate: string | null) => h.db.insert(schema.accountHolderPeriods).values({ accountId: 'joint', userId, fromDate, toDate }).run();
+		hold('bob', '2024-02-01', '2024-03-01');
+		hold('bob', '2024-06-01', null);
+		hold('carol', '2024-09-01', null);
+		const set = (from: string, alice: number, bob: number, carol: number) => setAccountShares(h.db, { userId: 'alice' }, 'joint', from, { alice, bob, carol });
+		await expect(set('2024-08-31', 4_000, 3_000, 3_000)).rejects.toMatchObject({ field: 'from', message: 'carol joined on 1 Sep 2024. Choose that date or later.' });
+		await expect(set('2024-04-01', 5_000, 5_000, 0)).rejects.toThrow('joined on 1 Jun 2024'); // between Bob's two stretches
+		await expect(set('2024-01-31', 5_000, 5_000, 0)).rejects.toThrow('joined on 1 Feb 2024');
+		expect(h.db.select().from(schema.accountShares).all()).toEqual([]);
+		await set('2024-02-01', 5_000, 5_000, 0); // Carol at 0%: Bob's part of his own days can still be put right
+		await set('2024-09-01', 4_000, 3_000, 3_000);
+		await expect(set('soon', 4_000, 3_000, 3_000)).rejects.toMatchObject({ field: 'from' });
+	});
+});
+
 describe('properties (fast-check)', { timeout: 30_000 }, () => {
 	it("on every date the holders' parts of any amount add up to it exactly", async () => {
 		await fc.assert(
@@ -302,5 +321,60 @@ describe('properties (fast-check)', { timeout: 30_000 }, () => {
 			}),
 			{ numRuns: 40 }
 		);
+	});
+});
+
+describe('daySpending: the day headings on a phone', () => {
+	const MARCH = { from: '2024-03-01', to: '2024-03-31' };
+	it('adds up to the report of the month, at each holder’s share of the day', async () => {
+		const h = seed();
+		addAccount(h, 'own', 'alice');
+		addAccount(h, 'joint', 'alice', 0, ['bob']);
+		setShares(h, 'joint', '2024-03-10', { alice: 7000, bob: 3000 });
+		addTx(h, 't1', 'own', '2024-03-02', -10_000);
+		addTx(h, 't2', 'joint', '2024-03-02', -5_000); // equal shares until the 10th
+		addTx(h, 't3', 'joint', '2024-03-12', -20_000);
+		addTx(h, 't4', 'own', '2024-03-12', 3_000); // a refund comes off its day
+		addTx(h, 't5', 'own', '2024-04-01', -99_900);
+		for (const user of ['alice', 'bob']) {
+			const { days } = await daySpending(h, user, MARCH);
+			const report = await spendingByCategory(h, user, MARCH);
+			expect(Object.values(days).reduce((a, b) => a + b, 0)).toBe(report.totalPaise);
+		}
+		expect((await daySpending(h, 'bob', MARCH)).parts).toEqual({ t2: 2_500, t3: 6_000 });
+		expect((await daySpending(h, 'alice', MARCH)).parts).toEqual({ t2: 2_500, t3: 14_000 });
+	});
+
+	it('one account’s list counts that account alone; another person’s gives nothing', async () => {
+		const h = seed();
+		addAccount(h, 'own', 'alice');
+		addAccount(h, 'card', 'alice');
+		addTx(h, 't1', 'own', '2024-03-02', -10_000);
+		addTx(h, 't2', 'card', '2024-03-02', -700);
+		expect((await daySpending(h, 'alice', MARCH, 'card')).days).toEqual({ '2024-03-02': 700 });
+		expect(await daySpending(h, 'bob', MARCH, 'card')).toEqual({ days: {}, parts: {} });
+		expect(await daySpending(h, 'bob', MARCH, 'no-such-account')).toEqual({ days: {}, parts: {} });
+	});
+
+	it('counts only the accounts All transactions lists: not a closed one, though its own page still does', async () => {
+		const h = seed();
+		addAccount(h, 'own', 'alice');
+		addAccount(h, 'gone', 'alice');
+		addTx(h, 't1', 'own', '2024-03-02', -10_000);
+		addTx(h, 't2', 'gone', '2024-03-02', -700);
+		h.db.update(schema.accounts).set({ status: 'closed' }).where(eq(schema.accounts.id, 'gone')).run();
+		expect((await daySpending(h, 'alice', MARCH)).days).toEqual({ '2024-03-02': 10_000 });
+		expect((await daySpending(h, 'alice', MARCH, 'gone')).days).toEqual({ '2024-03-02': 700 });
+	});
+
+	it('a day with spending in a currency that has no rate gets no figure, never a short one', async () => {
+		const h = seed();
+		addAccount(h, 'own', 'alice');
+		addAccount(h, 'usd', 'alice');
+		h.db.update(schema.accounts).set({ currency: 'USD' }).where(eq(schema.accounts.id, 'usd')).run();
+		addTx(h, 't1', 'own', '2024-03-02', -10_000);
+		addTx(h, 't2', 'usd', '2024-03-02', -500);
+		addTx(h, 't3', 'own', '2024-03-03', -300);
+		expect((await daySpending(h, 'alice', MARCH)).days).toEqual({ '2024-03-03': 300 });
 	});
 });

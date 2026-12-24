@@ -17,7 +17,8 @@ sidebar:
 - Changing the currency for totals or the month the year starts in after setup.
 - Small savings schemes other than PPF (Sukanya, NSC, KVP, SCSS, Post Office): add them as
   Other asset.
-- A phone app, or the browser version on a phone. Miserly is for Windows and desktop browsers.
+- A phone app that runs by itself. On a phone, Miserly opens in the browser from a Docker install
+  (see [On your phone](phone.md)). It hasn't been tried on an iPhone yet.
 
 ## Known issues
 

@@ -15,7 +15,8 @@ import { allStatements } from '../src/lib/server/db/migrate';
 import type { Db } from '../src/lib/server/db/client';
 import * as schema from '../src/lib/server/db/schema';
 import { createTransfer } from '../src/lib/server/transfers';
-import { AccountNotFoundError } from '../src/lib/server/transactions';
+import { AccountNotFoundError, registerView } from '../src/lib/server/transactions';
+import { activityPage } from '../src/lib/server/dashboard';
 import { accountBalance } from '../src/lib/server/db/balances';
 
 let handle: Db | undefined;
@@ -64,6 +65,17 @@ describe('H4 — transfers limited to the actor visible set', () => {
 		expect(accountBalance(h.sqlite, 'Pool')).toBe(50_000_00);
 		expect(accountBalance(h.sqlite, 'A_acct')).toBe(80_000_00);
 		expect(accountBalance(h.sqlite, 'B_acct')).toBe(70_000_00);
+	});
+
+	it('once a share stops, B’s own transfer out of the Pool isn’t named "From B" to B; A still reads B’s name', async () => {
+		const h = seed();
+		await createTransfer(h, { userId: 'B' }, { fromId: 'Pool', toId: 'B_acct', amountPaise: 5_000_00, date: D });
+		h.sqlite.prepare("DELETE FROM account_members WHERE account_id = 'Pool'").run();
+		const feed = (await activityPage(h, 'B', { limit: 10 })).rows;
+		expect(feed.map((r) => [r.entryType, r.transferFromName, r.enteredByName])).toEqual([['transfer', null, null]]);
+		const row = (await registerView(h, 'B', 'B_acct')).rows[0]!;
+		expect([row.enteredByName, row.enteredByUsername, row.amountPaise]).toEqual([null, null, 5_000_00]);
+		expect((await registerView(h, 'A', 'Pool')).rows[0]!.enteredByName).toBe('B');
 	});
 
 	it('A cannot fund B’s PRIVATE account (a leg outside A’s visible set) — 404, not a silent move', async () => {

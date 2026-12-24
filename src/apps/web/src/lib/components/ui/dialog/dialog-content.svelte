@@ -29,6 +29,8 @@
 		data-slot="dialog-content"
 		class={cn(
 			"grid max-w-[calc(100%-2rem)] gap-4 rounded-overlay border border-border bg-popover p-6 text-body text-popover-foreground shadow-[var(--elevation-dialog)] sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-105 data-open:motion-normal data-open:ease-decelerate data-closed:animate-out data-closed:fade-out-0 data-closed:motion-fast data-closed:zoom-out-105 data-closed:ease-accelerate fixed top-1/2 left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 outline-none",
+			// A phone: from the bottom, full width; short for a question, nearly the whole screen for a form.
+			"phone:top-auto phone:bottom-0 phone:left-0 phone:max-h-[calc(100dvh-10px)] phone:max-w-none! phone:translate-x-0 phone:translate-y-0 phone:overflow-y-auto phone:rounded-b-none phone:p-4",
 			className
 		)}
 		{...restProps}

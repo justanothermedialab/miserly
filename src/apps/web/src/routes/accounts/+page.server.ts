@@ -22,7 +22,7 @@ import {
 	UnsupportedCurrencyError,
 	OpeningDateError
 } from '$lib/server/accounts';
-import { rupeesToPaise, type FieldErrors } from '$lib/server/validation';
+import { rupeesToPaise, TOO_LARGE, type FieldErrors } from '$lib/server/validation';
 import { moduleProfile, moduleLabel, openingCurrency, readInfoForm } from '$lib/modules';
 import { SUPPORTED_CURRENCIES } from '$lib/currencies';
 import { textProblem } from '$lib/text-limits';
@@ -30,7 +30,8 @@ import { loadRateTable } from '$lib/server/rates';
 import { baseCurrency } from '$lib/server/settings';
 import { toBase, Money, today, formatDate } from '@miserly/core';
 import { sharesFor, accountsVisibleTo } from '$lib/server/visibility';
-import { appClock } from '$lib/server/clock';
+import { appClock, wrongYear } from '$lib/server/clock';
+import { isRealDate } from '$lib/dates';
 import { balanceTrends } from '$lib/server/dashboard';
 import { ledgerCuts, todayCuts } from '$lib/server/ledger-cuts';
 
@@ -57,11 +58,16 @@ export const load: PageServerLoad = async ({ locals }) => {
 	// toBase boundary (null = rate needed, never a silent 1:1).
 	const base = baseCurrency(getDb().db);
 	const rates = all.some((a) => a.currency !== base) ? loadRateTable(getDb().db) : null;
+	const inBase = (paise: number, currency: string): number | null =>
+		currency === base ? paise : rates ? (toBase(Money.fromPaise(paise, currency), rates)?.paise ?? null) : null;
 	const baseApprox = (a: { id: string; currency: string; balancePaise: number }) => {
 		if (!rates || a.currency === base) return null;
 		const full = toBase(Money.fromPaise(a.balancePaise, a.currency), rates);
 		return full === null ? null : shares.partOn(a.id, full.paise, todayIso);
 	};
+	const changeOf = (a: { id: string; balancePaise: number }) =>
+		shares.partOn(a.id, a.balancePaise, todayIso) -
+		shares.partOn(a.id, a.balancePaise - (sinceEnd.get(a.id)?.[1] ?? 0) - (sinceEnd.get(a.id)?.[2] ?? 0), prevEndIso);
 	return {
 		open: all
 			.filter((a) => a.status === 'open')
@@ -69,11 +75,12 @@ export const load: PageServerLoad = async ({ locals }) => {
 				...a,
 				label: label(a),
 				balancePaise: shares.partOn(a.id, a.balancePaise, todayIso),
+				// The phone's list: the whole of a shared account, and the change in the base currency.
+				fullPaise: a.balancePaise,
+				changeBasePaise: inBase(changeOf(a), a.currency),
 				shareBp: shares.isShared(a.id) ? shares.shareBpOn(a.id, todayIso) : null,
 				baseApproxPaise: baseApprox(a),
-				changePaise:
-					shares.partOn(a.id, a.balancePaise, todayIso) -
-					shares.partOn(a.id, a.balancePaise - (sinceEnd.get(a.id)?.[1] ?? 0) - (sinceEnd.get(a.id)?.[2] ?? 0), prevEndIso),
+				changePaise: changeOf(a),
 				trend: trends.get(a.id) ?? null
 			})),
 		closed: all.filter((a) => a.status === 'closed').map((a) => ({ ...a, label: label(a) })),
@@ -82,13 +89,15 @@ export const load: PageServerLoad = async ({ locals }) => {
 	};
 };
 
-/** Parse a rupees string → integer paise, `null` on blank, `'error'` on bad input. */
-function parsePaise(raw: string): number | null | 'error' {
+/** Parse a rupees string → integer paise, `null` on blank; what to say when it isn't an amount (`like`: "100000"). */
+function parsePaise(raw: string, like: string): number | null | { readonly wrong: string } {
 	const s = raw.trim();
 	if (s === '') return null;
 	const r = v.safeParse(rupeesToPaise, s);
-	return r.success ? r.output : 'error';
+	if (r.success) return r.output;
+	return { wrong: r.issues[0].message === TOO_LARGE ? TOO_LARGE : `Enter an amount like ${like}` };
 }
+const isWrong = (x: number | null | { readonly wrong: string }): x is { readonly wrong: string } => typeof x === 'object' && x !== null;
 
 export const actions: Actions = {
 	create: async ({ request, locals }) => {
@@ -122,6 +131,8 @@ export const actions: Actions = {
 			return fail(400, { errors: { currency: 'Choose a supported currency' } });
 		}
 		const openingDate = String(form.get('openingDate') ?? '').trim() || null;
+		const year = openingDate && isRealDate(openingDate) ? wrongYear(openingDate) : null;
+		if (year) return fail(400, { errors: { openingDate: year } });
 
 		// S5 informational fields → a small JSON object (display-only; dates checked, blanks dropped).
 		const details = readInfoForm(profile, form);
@@ -132,17 +143,17 @@ export const actions: Actions = {
 		let accountId: string;
 		try {
 			if (profile.onboarding === 'investedValue') {
-				const invested = parsePaise(String(form.get('invested') ?? ''));
-				if (invested === 'error') return fail(400, { errors: { invested: 'Enter an amount like 100000' } });
+				const invested = parsePaise(String(form.get('invested') ?? ''), '100000');
+				if (isWrong(invested)) return fail(400, { errors: { invested: invested.wrong } });
 				const investedPaise = invested ?? 0;
 				if (investedPaise < 0) return fail(400, { errors: { invested: 'Amount cannot be negative' } });
 
-				const cv = parsePaise(String(form.get('currentValue') ?? ''));
-				if (cv === 'error') return fail(400, { errors: { currentValue: 'Enter an amount like 100000' } });
+				const cv = parsePaise(String(form.get('currentValue') ?? ''), '100000');
+				if (isWrong(cv)) return fail(400, { errors: { currentValue: cv.wrong } });
 				if (cv !== null && cv < 0) return fail(400, { errors: { currentValue: 'Amount cannot be negative' } });
 				// S5 RD16: the child's opening (an EPF's "EPS paid in so far"), checked before anything is written.
-				const childOpening = profile.child ? parsePaise(String(form.get('childOpening') ?? '')) : null;
-				if (childOpening === 'error') return fail(400, { errors: { childOpening: 'Enter an amount like 100000' } });
+				const childOpening = profile.child ? parsePaise(String(form.get('childOpening') ?? ''), '100000') : null;
+				if (isWrong(childOpening)) return fail(400, { errors: { childOpening: childOpening.wrong } });
 				if (childOpening !== null && childOpening < 0) return fail(400, { errors: { childOpening: 'Amount cannot be negative' } });
 
 				({ id: accountId } = await createHoldingAccount(db, {
@@ -157,8 +168,8 @@ export const actions: Actions = {
 				}));
 				if (profile.child) await createChildAccount(db, accountId, childOpening ?? 0, openingDate);
 			} else if (profile.onboarding === 'cardOutstanding' || profile.onboarding === 'loanOutstanding') {
-				const out = parsePaise(String(form.get('outstanding') ?? ''));
-				if (out === 'error') return fail(400, { errors: { outstanding: 'Enter an amount like 50000' } });
+				const out = parsePaise(String(form.get('outstanding') ?? ''), '50000');
+				if (isWrong(out)) return fail(400, { errors: { outstanding: out.wrong } });
 				const outstanding = out ?? 0;
 				// A card or loan can start in credit (overpaid): a negative outstanding opens as a
 				// positive balance.
@@ -173,8 +184,8 @@ export const actions: Actions = {
 				}));
 			} else {
 				// balance — a plain signed opening (Bank).
-				const bal = parsePaise(String(form.get('opening') ?? ''));
-				if (bal === 'error') return fail(400, { errors: { opening: 'Enter an amount like 1000 or -250' } });
+				const bal = parsePaise(String(form.get('opening') ?? ''), '1000 or -250');
+				if (isWrong(bal)) return fail(400, { errors: { opening: bal.wrong } });
 				const openingPaise = bal ?? 0;
 				({ id: accountId } = await createAccount(db, {
 					ownerId: user.id,

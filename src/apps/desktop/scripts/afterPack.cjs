@@ -37,7 +37,12 @@ function asarTopLevelFiles(asarPath) {
   }
 }
 
+/** What the server can't start without (the build of 22 Dec 2026 lacked its node_modules, silently). */
+const SERVER = ['build/index.js', 'drizzle', 'node_modules/better-sqlite3/package.json', 'node_modules/better-sqlite3/build/Release/better_sqlite3.node', 'node_modules/@node-rs/argon2/package.json'];
+
 exports.default = async function afterPack(context) {
+  const lost = SERVER.filter((f) => !fs.existsSync(path.join(context.appOutDir, 'resources', 'server', f)));
+  if (lost.length) throw new Error(`[afterPack] resources/server is missing: ${lost.join(', ')}. Check extraResources in electron-builder.yml.`);
   const asarPath = path.join(context.appOutDir, 'resources', 'app.asar');
 
   // asar can be disabled (asar:false) → files sit unpacked under resources/app.

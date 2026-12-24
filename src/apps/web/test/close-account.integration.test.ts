@@ -83,6 +83,26 @@ describe('F1 RD15 close action', () => {
     expect(rows(ids.full)).toHaveLength(0);
   });
 
+  it('reopened, says what emptied it: the transfer, the write-off, or nothing', async () => {
+    const { db } = getDb();
+    const make = (name: string, openingPaise: number) => {
+      const id = randomUUID();
+      db.insert(schema.accounts).values({ id, ownerId: alice.id, name, type: 'bank', currency: 'INR', openingDate: '2024-01-01', openingPaise }).run();
+      return id;
+    };
+    // The category a write-off is filed under; a fresh app has it (server/seed.ts).
+    db.insert(schema.categoryGroups).values({ id: 'g-adj', name: 'Adjustments', kind: 'neutral' }).run();
+    db.insert(schema.categories).values({ id: 'sys-balance-adjustment', groupId: 'g-adj', name: 'Balance adjustment' }).run();
+    const reopen = (id: string) => (actions.reopen as (arg: never) => Promise<{ emptied?: unknown }>)(ev(id, {}));
+    const [moved, off, bare, to] = [make('Moved', 500_00), make('Off', 70_00), make('Bare', 0), make('Target', 0)];
+    await close(moved, { mode: 'move', toId: to });
+    await close(off, { mode: 'adjust' });
+    await close(bare);
+    expect((await reopen(moved)).emptied).toEqual({ amountPaise: -500_00, how: 'transfer', other: 'Target' });
+    expect((await reopen(off)).emptied).toEqual({ amountPaise: -70_00, how: 'adjustment', other: null });
+    expect((await reopen(bare)).emptied).toBeNull();
+  });
+
   it('moves a positive balance to the chosen account as a linked transfer, then closes', async () => {
     expect((await close(ids.full, { mode: 'move', toId: ids.dest })).closed).toBe(true);
     expect(status(ids.full)).toBe('closed');

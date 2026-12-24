@@ -30,8 +30,11 @@
 	import { goto } from '$app/navigation';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { keepValues } from '$lib/forms';
+	import PhoneCategories from '$lib/components/phone/PhoneCategories.svelte';
+	import { usePhone } from '$lib/phone-context.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+	const phone = usePhone();
 
 	const KINDS = ['income', 'spending', 'investments', 'neutral'] as const;
 	type Kind = (typeof KINDS)[number];
@@ -95,6 +98,9 @@
 	const errCls = 'text-caption text-neg';
 </script>
 
+{#if phone.current}
+	<PhoneCategories {data} />
+{:else}
 <PageHeader title="Categories">
 	{#snippet meta()}{categoryCount} {categoryCount === 1 ? 'category' : 'categories'} in {data.tree.length} {data.tree.length === 1 ? 'group' : 'groups'}{/snippet}
 </PageHeader>
@@ -376,4 +382,5 @@
 			</Select.Root>
 		{/snippet}
 	</ConfirmDialog>
+{/if}
 {/if}

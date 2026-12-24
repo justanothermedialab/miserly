@@ -8,9 +8,12 @@
  * Close/Reopen and opening-balance-edit actions.
  */
 import { isRealDate } from '$lib/dates';
+import { PHONE_COOKIE } from '$lib/phone-context.svelte';
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad, PageServerData, RequestEvent } from './$types';
 import { getDb } from '$lib/server/db/instance';
+import { BALANCE_ADJUSTMENT_CATEGORY_ID } from '$lib/row-name';
+import type { Emptied } from '$lib/reopen-words';
 import { isAccountVisibleTo, accountsVisibleTo, sharesFor, holdsOnDate, SINCE_START } from '$lib/server/visibility';
 import {
 	childAccountIds,
@@ -20,6 +23,8 @@ import {
 	setAccountInfo,
 	setOpeningBalance,
 	closeRefusal,
+	moveStartToFirstRow,
+	rowsBeforeStart,
 	AccountNameConflictError,
 	OpeningDateError,
 	UpcomingRowsError
@@ -31,6 +36,7 @@ import {
 	deleteTransaction,
 	restoreTransaction,
 	restoreTransactions,
+	restoreCategories,
 	duplicateTransaction,
 	DuplicateTransactionError,
 	reorderWithinDate,
@@ -61,13 +67,15 @@ import {
 import { listCategoryTree } from '$lib/server/categories';
 import { holdingMetrics, returnFlags, valueInvestedHistory, recentActivity, type Timeframe } from '$lib/server/dashboard';
 import { postValuationMark, editMarkTarget, NotMarkableError, MarkBeforeStartError } from '$lib/server/marks';
+import { UndoError, undoEdit, undoable } from '$lib/server/edit-undo';
+import type { EditUndo } from '$lib/undo-words';
 import { sectionLabel, sectionTypeOf, moduleProfile, readInfoForm, workedOutFigures } from '$lib/modules';
-import { parseForm, transactionCreateSchema, rupeesToPaise } from '$lib/server/validation';
+import { TOO_LARGE, amountProblem, parseForm, transactionCreateSchema, rupeesToPaise } from '$lib/server/validation';
 import { loadRateTable } from '$lib/server/rates';
 import { baseCurrency } from '$lib/server/settings';
 import { toBase, Money, getModule, today, formatDate } from '@miserly/core';
 import { accountBalance } from '$lib/server/db/balances';
-import { appClock } from '$lib/server/clock';
+import { appClock, wrongYear } from '$lib/server/clock';
 import { createTransfer, CurrencyMismatchError, SelfTransferError } from '$lib/server/transfers';
 import { textProblem } from '$lib/text-limits';
 import { firstPageSize } from '$lib/list-pages';
@@ -122,7 +130,7 @@ async function accountFamily(db: ReturnType<typeof getDb>, userId: string, accou
 	};
 }
 
-export const load: PageServerLoad = async ({ params, locals, url }) => {
+export const load: PageServerLoad = async ({ params, locals, url, cookies }) => {
 	const user = locals.user;
 	if (!user) throw redirect(303, '/signin');
 
@@ -201,10 +209,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	// I1 placement B: an investment's page opens on Transactions, always;
 	// `?view=chart` swaps the register for its value against money put in (the Dashboard's ranges).
 	const showReturn = !!holding?.isHolding && getModule(view.account.type).metadata.side === 'Asset';
-	const chartView = showReturn && url.searchParams.get('view') === 'chart';
+	// A phone has both on one page, so its chart comes with the rows.
+	const onPhone = cookies?.get(PHONE_COOKIE) === '1';
+	const chartView = showReturn && !onPhone && url.searchParams.get('view') === 'chart';
 	const rawRange = url.searchParams.get('range');
 	const timeframe: Timeframe = TIMEFRAMES.includes(rawRange as Timeframe) ? (rawRange as Timeframe) : 'ALL';
-	const chart = chartView ? await valueInvestedHistory(db, user.id, { accountId: params.id }, timeframe) : null;
+	const chart = chartView || (showReturn && onPhone) ? await valueInvestedHistory(db, user.id, { accountId: params.id }, timeframe) : null;
 
 	// S5 RD16: an EPF and its EPS are one page with two tabs (EPF | EPS | Chart), each its own
 	// account; the pair is found by the parent link, and only accounts the viewer can see count.
@@ -248,6 +258,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		// C5 C: the opening is from before a member joined; only someone holding it from the start
 		// changes it.
 		openingLocked: !heldFromStart(user.id, params.id),
+		// Rows dated before the start, which net worth leaves out, for whoever can move the start (F1 RD26).
+		beforeStart: view.access.canWrite && heldFromStart(user.id, params.id) ? rowsBeforeStart(db, params.id) : null,
 		baseApproxPaise,
 		rateNeeded,
 		holders,
@@ -296,8 +308,23 @@ async function savedAnswer(event: RequestEvent, form: FormData, accountId: strin
 	}
 }
 
+/** Why a typed value was refused. */
+const valueProblem = (r: { readonly issues?: readonly { readonly message: string }[] }): string =>
+	r.issues?.[0]?.message === TOO_LARGE ? TOO_LARGE : 'Enter a value like 500000';
+
 /** The earlier of two ISO dates (the date a save moved a row from, or to). */
 const earlier = (a: string | undefined, b: string): string => (a !== undefined && a < b ? a : b);
+
+/** The transaction that left an account at nothing, when its last one did (F1 RD28); null when it holds money or has none. */
+async function emptiedBy(db: ReturnType<typeof getDb>, userId: string, accountId: string): Promise<Emptied | null> {
+	if (accountBalance(db.sqlite, accountId) !== 0) return null;
+	const row = (await registerView(db, userId, accountId)).rows.at(-1);
+	if (!row || row.kind !== 'ordinary' || row.balancePaise !== 0) return null;
+	if (row.transferPartnerId !== null) return { amountPaise: row.amountPaise, how: 'transfer', other: row.counterpartAccountName };
+	return row.categoryId === BALANCE_ADJUSTMENT_CATEGORY_ID && row.payeeName === null ? { amountPaise: row.amountPaise, how: 'adjustment', other: null } : null;
+}
+
+const startOf = (accountId: string) => getDb().db.select({ d: accountsTable.openingDate }).from(accountsTable).where(eq(accountsTable.id, accountId)).get()?.d;
 
 const OPENING_NOT_HELD = 'The starting balance is from before this account was shared with you, so only its owner can change it.';
 
@@ -325,6 +352,8 @@ export const actions: Actions = {
 		const fd = await request.formData();
 		const parsed = parseForm(transactionCreateSchema, fd);
 		if (!parsed.success) return fail(400, { errors: parsed.errors });
+		const year = wrongYear(parsed.data.date);
+		if (year) return fail(400, { errors: { date: year } });
 
 		// C3 inline path: a "Transfer → <account>" payee creates a linked pair
 		// instead of an ordinary row. Direction follows the column used — an
@@ -386,9 +415,11 @@ export const actions: Actions = {
 		}
 		const openingPaise = Math.round(Number(openingRupees) * 100);
 		if (!Number.isSafeInteger(openingPaise)) {
-			return fail(400, { errors: { opening: 'Amount is too large' } });
+			return fail(400, { errors: { opening: TOO_LARGE } });
 		}
 		if (!heldFromStart(user.id, params.id)) return fail(400, { errors: { _: OPENING_NOT_HELD } });
+		const year = openingPaise !== 0 && openingDate && isRealDate(openingDate) ? wrongYear(openingDate, startOf(params.id)) : null;
+		if (year) return fail(400, { errors: { openingDate: year } });
 		try {
 			await setOpeningBalance(getDb(), params.id, openingPaise, openingDate);
 		} catch (err) {
@@ -400,6 +431,15 @@ export const actions: Actions = {
 			throw err;
 		}
 		return { openingUpdated: true };
+	},
+
+	/** F1 RD26: the start date moved back to the first row, from the notice above the register. */
+	moveStart: async ({ params, locals }) => {
+		const user = locals.user;
+		if (!user) throw redirect(303, '/signin');
+		await requireVisible(user.id, params.id);
+		const startMoved = await moveStartToFirstRow(getDb(), user.id, params.id);
+		return { startMoved };
 	},
 
 	/** The Edit account dialog, one Save for the name, the opening balance (F1: an
@@ -435,7 +475,7 @@ export const actions: Actions = {
 		}
 		const typedPaise = Math.round(Number(openingRupees) * 100);
 		if (!closed && !Number.isSafeInteger(typedPaise)) {
-			return fail(400, { errors: { [field]: 'Amount is too large' } });
+			return fail(400, { errors: { [field]: TOO_LARGE } });
 		}
 		if (!closed && onboarding === 'investedValue' && typedPaise < 0) {
 			return fail(400, { errors: { opening: 'Amount cannot be negative' } });
@@ -444,6 +484,8 @@ export const actions: Actions = {
 		if (!closed && openingPaise !== 0 && !openingDate) {
 			return fail(400, { errors: { openingDate: 'A start date is required for a non-zero opening balance' } });
 		}
+		const year = !closed && openingPaise !== 0 && openingDate && isRealDate(openingDate) ? wrongYear(openingDate, startOf(params.id)) : null;
+		if (year) return fail(400, { errors: { openingDate: year } });
 		const profile = account && moduleProfile(account.type);
 		const details = profile ? readInfoForm(profile, form) : null;
 		if (details && 'errors' in details) return fail(400, { errors: details.errors });
@@ -491,6 +533,8 @@ export const actions: Actions = {
 				.from(txTable)
 				.where(eq(txTable.id, txId))
 				.get();
+			const year = wrongYear(parsed.data.date, current?.date);
+			if (year) return fail(400, { errors: { date: year } });
 			if (payeeText.startsWith(TRANSFER_PREFIX)) {
 				// The picked line's id; typed text names one account other than the row's own.
 				const target = resolveTransferTarget(
@@ -508,20 +552,22 @@ export const actions: Actions = {
 				await transferToPayee(db, { userId: user.id }, txId, payeeText, expected);
 				return { edited: true };
 			}
-			await updateTransaction(
-				getDb(),
-				{ userId: user.id },
-				txId,
-				{
-					date: parsed.data.date,
-					amountPaise: parsed.data.amountPaise,
-					payeeName: parsed.data.payeeName,
-					categoryId: parsed.data.categoryId,
-					notes: keepNotes ? undefined : parsed.data.notes
-				},
-				expected
+			const { undo } = await undoable(db, user.id, txId, () =>
+				updateTransaction(
+					db,
+					{ userId: user.id },
+					txId,
+					{
+						date: parsed.data.date,
+						amountPaise: parsed.data.amountPaise,
+						payeeName: parsed.data.payeeName,
+						categoryId: parsed.data.categoryId,
+						notes: keepNotes ? undefined : parsed.data.notes
+					},
+					expected
+				)
 			);
-			return { edited: true, ...(await savedAnswer(event, form, current?.accountId, [txId], earlier(current?.date, parsed.data.date))) };
+			return { edited: true, undo, ...(await savedAnswer(event, form, current?.accountId, [txId], earlier(current?.date, parsed.data.date))) };
 		} catch (err) {
 			if (err instanceof AccountNotFoundError) throw error(404, 'Not found');
 			if (err instanceof StaleEditError) return fail(409, { errors: { _: err.message } });
@@ -529,6 +575,21 @@ export const actions: Actions = {
 			if (err instanceof TransferCategoryError) return fail(400, { errors: { category: err.message } });
 			if (err instanceof TransferEditError) return fail(400, { errors: { payee: err.message } });
 			if (err instanceof ClosedAccountError) return fail(400, { errors: { _: err.message } });
+			throw err;
+		}
+	},
+
+	/** C4 RD10: Undo of a changed amount or a value update, by the token its save answered with. */
+	undoEdit: async (event) => {
+		const user = event.locals.user;
+		if (!user) throw redirect(303, '/signin');
+		const form = await event.request.formData();
+		try {
+			const back = await undoEdit(getDb(), { userId: user.id }, String(form.get('token') ?? ''));
+			return { undone: true, ...(await savedAnswer(event, form, back.accountId, [back.id], back.from)) };
+		} catch (err) {
+			if (err instanceof AccountNotFoundError) throw error(404, 'Not found');
+			if (err instanceof UndoError || err instanceof ClosedAccountError) return fail(409, { errors: { _: err.message } });
 			throw err;
 		}
 	},
@@ -567,6 +628,17 @@ export const actions: Actions = {
 		return { restored: true };
 	},
 
+	/** Undo of a selection's Set category: each row's own category back. */
+	restoreCategoriesTx: async ({ request, locals }) => {
+		const user = locals.user;
+		if (!user) throw redirect(303, '/signin');
+		const form = await request.formData();
+		const was = form.getAll('was').map(String);
+		const previous = form.getAll('ids').map((id, i) => ({ id: String(id), categoryId: was[i] || null }));
+		const { restored } = await restoreCategories(getDb(), { userId: user.id }, String(form.get('setTo') ?? '') || null, previous);
+		return { restored: true, restoredCount: restored };
+	},
+
 	/** C4: undo a BULK delete — restores every row the delete tombstoned. */
 	restoreBulkTx: async ({ request, locals }) => {
 		const user = locals.user;
@@ -587,8 +659,9 @@ export const actions: Actions = {
 		const user = locals.user;
 		if (!user) throw redirect(303, '/signin');
 		const txId = String((await request.formData()).get('txId') ?? '');
+		let copy: { id: string };
 		try {
-			await duplicateTransaction(getDb(), { userId: user.id }, txId);
+			copy = await duplicateTransaction(getDb(), { userId: user.id }, txId);
 		} catch (err) {
 			if (err instanceof AccountNotFoundError) throw error(404, 'Not found');
 			if (err instanceof ClosedAccountError) return fail(400, { errors: { _: err.message } });
@@ -596,7 +669,7 @@ export const actions: Actions = {
 			if (err instanceof DuplicateTransactionError) return fail(400, { errors: { _: err.message } });
 			throw err;
 		}
-		return { duplicated: true };
+		return { duplicated: true, txId: copy.id };
 	},
 
 	/** C4: reorder a same-date row up/down (sequence swap). */
@@ -635,7 +708,9 @@ export const actions: Actions = {
 				affected: res.affected,
 				skippedTransfers: res.skippedTransfers,
 				skippedHidden: res.skippedHidden,
-				deletedIds: res.deletedIds
+				deletedIds: res.deletedIds,
+				previous: res.previous,
+				setTo: action.kind === 'setCategory' ? action.categoryId : null
 			};
 		} catch (err) {
 			if (err instanceof InvalidCategoryError) return fail(400, { errors: { _: err.message } });
@@ -653,12 +728,14 @@ export const actions: Actions = {
 
 		const parsedTarget = v.safeParse(rupeesToPaise, String(form.get('target') ?? '').trim());
 		if (!parsedTarget.success || parsedTarget.output < 0) {
-			return fail(400, { errors: { target: 'Enter a value like 500000' } });
+			return fail(400, { errors: { target: valueProblem(parsedTarget) } });
 		}
 		const date = String(form.get('date') ?? '').trim();
 		if (!isRealDate(date)) {
 			return fail(400, { errors: { date: 'Enter a valid date' } });
 		}
+		const year = wrongYear(date);
+		if (year) return fail(400, { errors: { date: year } });
 
 		// Sign the target by the account's side (a liability marks to a negative
 		// value-after). `holdingMetrics` reads the module side (no type branch).
@@ -666,12 +743,9 @@ export const actions: Actions = {
 		if (!hm) throw error(404, 'Not found');
 		const signed = hm.side === 'Liability' ? -parsedTarget.output : parsedTarget.output;
 
+		let undo: EditUndo | null;
 		try {
-			await postValuationMark(getDb(), { userId: user.id }, {
-				accountId: params.id,
-				targetPaise: signed,
-				date
-			});
+			({ undo } = await undoable(getDb(), user.id, null, () => postValuationMark(getDb(), { userId: user.id }, { accountId: params.id, targetPaise: signed, date }), (made) => made.id));
 		} catch (err) {
 			if (err instanceof AccountNotFoundError) throw error(404, 'Not found');
 			if (err instanceof ClosedAccountError) return fail(400, { errors: { _: err.message } });
@@ -679,7 +753,7 @@ export const actions: Actions = {
 			if (err instanceof MarkBeforeStartError) return fail(400, { errors: { date: err.message } });
 			throw err;
 		}
-		return { marked: true };
+		return { marked: true, undo };
 	},
 
 	/** S3: edit an existing mark's asserted target (re-derives its gap). */
@@ -692,7 +766,7 @@ export const actions: Actions = {
 		const expected = String(form.get('expectedUpdatedAt') ?? '');
 		const parsedTarget = v.safeParse(rupeesToPaise, String(form.get('target') ?? '').trim());
 		if (!parsedTarget.success || parsedTarget.output < 0) {
-			return fail(400, { errors: { target: 'Enter a value like 500000' } });
+			return fail(400, { errors: { target: valueProblem(parsedTarget) } });
 		}
 		const hm = await holdingMetrics(getDb(), user.id, params.id);
 		if (!hm) throw error(404, 'Not found');
@@ -706,8 +780,11 @@ export const actions: Actions = {
 		if (notesProblem) return fail(400, { errors: { notes: notesProblem } });
 		// The date it moves from (its own row, read before the edit; the service checks who may edit).
 		const mark = getDb().db.select({ date: txTable.date, accountId: txTable.accountId }).from(txTable).where(eq(txTable.id, markId)).get();
+		const year = date === undefined ? null : wrongYear(date, mark?.date);
+		if (year) return fail(400, { errors: { date: year } });
+		let undo: EditUndo | null;
 		try {
-			await editMarkTarget(getDb(), { userId: user.id }, markId, signed, expected, { date, notes });
+			({ undo } = await undoable(getDb(), user.id, markId, () => editMarkTarget(getDb(), { userId: user.id }, markId, signed, expected, { date, notes })));
 		} catch (err) {
 			if (err instanceof AccountNotFoundError) throw error(404, 'Not found');
 			if (err instanceof StaleEditError) return fail(409, { errors: { _: err.message } });
@@ -715,7 +792,7 @@ export const actions: Actions = {
 			if (err instanceof MarkBeforeStartError) return fail(400, { errors: { date: err.message } });
 			throw err;
 		}
-		return { markEdited: true, ...(await savedAnswer(event, form, mark?.accountId, [markId], earlier(mark?.date, date ?? mark?.date ?? ''))) };
+		return { markEdited: true, undo, ...(await savedAnswer(event, form, mark?.accountId, [markId], earlier(mark?.date, date ?? mark?.date ?? ''))) };
 	},
 
 	/** H2: owner grants a Circle member full access. Owner-only (enforced by the
@@ -734,7 +811,7 @@ export const actions: Actions = {
 			if (err instanceof InvalidShareTargetError) return fail(400, { errors: { targetUserId: err.message } });
 			throw err;
 		}
-		return { shared: true };
+		return { shared: true, sharedWith: targetUserId };
 	},
 
 	/** H2 RD8: the owner states the split from a date. Fields: `from` and one `share_<userId>`
@@ -756,7 +833,7 @@ export const actions: Actions = {
 		} catch (err) {
 			if (err instanceof AccountNotFoundError) return fail(404, { errors: { _: 'Not found' } });
 			if (err instanceof NotAccountOwnerError) return fail(403, { errors: { split: err.message } });
-			if (err instanceof InvalidSplitError) return fail(400, { errors: { split: err.message } });
+			if (err instanceof InvalidSplitError) return fail(400, { errors: { [err.field]: err.message } as Record<string, string> });
 			throw err;
 		}
 		return { splitSaved: true };
@@ -805,7 +882,8 @@ export const actions: Actions = {
 			if (otherRaw !== '') {
 				if (!/^\d+(\.\d{1,2})?$/u.test(otherRaw)) return fail(400, { errors: { closeAmount: 'Enter an amount like 1200.50' } });
 				other = Math.round(Number(otherRaw) * 100);
-				if (other <= 0) return fail(400, { errors: { closeAmount: 'Enter a positive amount' } });
+				const problem = amountProblem(other);
+				if (problem) return fail(400, { errors: { closeAmount: problem } });
 			}
 			const out = balance > 0;
 			try {
@@ -840,12 +918,12 @@ export const actions: Actions = {
 		await requireVisible(user.id, params.id);
 		try {
 			await reopenAccount(getDb(), params.id, user.id);
+			return { reopened: true, emptied: await emptiedBy(getDb(), user.id, params.id) };
 		} catch (err) {
 			if (err instanceof AccountNameConflictError) {
 				return fail(400, { errors: { _: err.message } });
 			}
 			throw err;
 		}
-		return { reopened: true };
 	}
 };

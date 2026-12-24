@@ -220,9 +220,12 @@
 			selectFromStart(e.currentTarget as HTMLInputElement);
 		}}
 		onmousedown={() => {
-			pointerDown = true;
-			// A click on the focused field brings the full list back.
-			if (focused && !open) showAll();
+			// A click on the focused field brings the full list back. No focus event follows it, so
+			// the flag stays off: left on, it opened the list at the next focus nobody clicked for
+			// (Quick add's, after a save), over the fields below.
+			if (focused) {
+				if (!open) showAll();
+			} else pointerDown = true;
 		}}
 		onblur={() => {
 			focused = false;

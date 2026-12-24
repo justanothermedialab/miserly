@@ -63,6 +63,13 @@ describe('inbox membership (derived)', () => {
     expect(await inboxTransactions(h, 'owner1')).toEqual([]);
   });
 
+  it('each row has its account\'s currency (a dollar purchase showed as rupees)', async () => {
+    const h = seed();
+    const usd = await createAccount(h, { ownerId: 'owner1', type: 'bank', name: 'US', currency: 'USD', openingPaise: 0, openingDate: null });
+    await createTransaction(h, U, { accountId: usd.id, date: '2024-02-01', amountPaise: -50_00 });
+    expect((await inboxTransactions(h, 'owner1')).map((r) => [r.amountPaise, r.currency])).toEqual([[-50_00, 'USD']]);
+  });
+
   it('clearing a category returns the row to the inbox', async () => {
     const h = seed();
     const a = await acct(h);

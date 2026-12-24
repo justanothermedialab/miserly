@@ -31,9 +31,12 @@
 	import { RowWindow, runAction } from '$lib/register/grid.svelte';
 	import { mergeMoves } from '$lib/payee-merge';
 	import { useMoney } from '$lib/format-context';
+	import PhonePayees from '$lib/components/phone/PhonePayees.svelte';
+	import { usePhone } from '$lib/phone-context.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const m = useMoney();
+	const phone = usePhone();
 
 	let mergeTarget = $state('');
 	let mergeLosers = $state<string[]>([]);
@@ -166,6 +169,9 @@
 	});
 </script>
 
+{#if phone.current}
+	<PhonePayees {data} />
+{:else}
 <PageHeader title="Payees" />
 
 {#if form?.message}<StatusBar intent="error" trigger={form} class="mb-3">{form.message}</StatusBar>{/if}
@@ -223,7 +229,7 @@
 <TableFrame isEmpty={data.payees.length === 0 && !newOpen}>
 	{#snippet empty()}<EmptyState icon="payees" title="No payees yet" text="Payees are added when you enter a transaction, or with New payee." />{/snippet}
 			<!-- Fixed columns, so the drawn window never changes their widths as it moves. -->
-			<table class="data-table min-w-160 table-fixed">
+			<table class="data-table min-w-170 table-fixed">
 				<thead>
 					<tr>
 						<th class="check"><span class="sr-only">Select</span></th>
@@ -313,3 +319,4 @@
 				</tbody>
 			</table>
 </TableFrame>
+{/if}

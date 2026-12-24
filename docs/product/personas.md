@@ -47,8 +47,8 @@ member. A member is never an admin (H3: the admin manages people, never data).
   private from P1 too, and a clear sign of which view they're in (their own or Shared).
 - **What loses them:** learning keys; a screen that assumes the ledger model; an error they can't
   undo; a figure they don't recognise without a way to see what it's made of.
-- **Still a guess:** where they'd use it. They are phone-first, and Miserly is desktop-first (the
-  hosted build in a phone browser is not designed for). Deferred.
+- **Still a guess:** where they'd use it. They are phone-first, and Miserly is desktop-first. The
+  hosted build has had a phone layout since 26.12.1.
 
 ## P3. The parent (member, mostly through P1)
 
@@ -108,7 +108,7 @@ member. A member is never an admin (H3: the admin manages people, never data).
   digital tools for fear of mistakes.
 - **Privacy** is judged by P2 (private money within a couple) and P4 (one shared account): every
   viewer-scoped read through `accountsVisibleTo` (P0).
-- **Where members use it** (phone browsers) is open, deferred with P3's FD
+- **Where members use it** (phone browsers) is open: the phone layout is there, untried by them. Deferred with P3's FD
   maturity dates.
 
 ## Sources

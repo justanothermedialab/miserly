@@ -12,10 +12,14 @@
  * fail()/action shape.
  */
 import { formatDate, today } from '@miserly/core';
-import { appClock } from '$lib/server/clock';
+import { appClock, localTime } from '$lib/server/clock';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { getDb } from '$lib/server/db/instance';
+import { backupStatus } from '$lib/server/db/backups';
+import { dbPath } from '$lib/server/config';
+import { backupFailed } from '$lib/backup-words';
+import { formatMoment } from '$lib/dates';
 import { exclusiveWrite } from '$lib/server/write-gate';
 import { listRates, setRate, parseRateToScaled, activeForeignCurrencies } from '$lib/server/rates';
 import { getUserPrefs, setUserPrefs, getCircleName, setCircleName, baseCurrency } from '$lib/server/settings';
@@ -34,6 +38,7 @@ import { createMember } from '$lib/server/auth/users';
 import { clientAddress, logAuthEvent } from '$lib/server/auth/auth-log';
 import { passwordProblem } from '$lib/server/auth/password-rule';
 import { textProblem } from '$lib/text-limits';
+import { PHONE_COOKIE } from '$lib/phone-context.svelte';
 import { readActualExport, ActualFileError, MAX_ZIP_BYTES } from '$lib/server/import/actual-read';
 import {
 	previewImport,
@@ -66,9 +71,12 @@ export interface RateSurfaceRow {
 
 const STALE_THRESHOLD_DAYS = 30;
 
-export const load: PageServerLoad = async ({ locals, url, request }) => {
+export const load: PageServerLoad = async ({ locals, url, request, cookies }) => {
 	const user = locals.user;
 	if (!user) throw redirect(303, '/signin');
+
+	// "Set rate" on a phone goes straight to the rates, a page of their own there.
+	if (url.pathname === '/settings' && url.searchParams.has('currency') && cookies?.get(PHONE_COOKIE) === '1') throw redirect(303, `/settings/rates${url.search}`);
 
 	const { db } = getDb();
 	const todayIso = formatDate(today(appClock()));
@@ -102,6 +110,10 @@ export const load: PageServerLoad = async ({ locals, url, request }) => {
 		return { currency, rate: r.rate, asOf: r.asOf, daysAgo: age, stale: age > STALE_THRESHOLD_DAYS };
 	});
 
+	// The daily backups (SET1 RD9), for everyone in the group: when the last was made, in their own time, and what went wrong today.
+	const { last, problem } = backupStatus(dbPath());
+	const backup = { last: last && formatMoment(localTime(last), todayIso), failed: problem && backupFailed(problem) };
+
 	// MC3's "one-tap set-rate" affordance: the dashboard's "rate needed" nudge
 	// links here with `?currency=USD`; the page pre-opens that row's edit form
 	// so the round-trip needs no hunting through the list.
@@ -115,7 +127,8 @@ export const load: PageServerLoad = async ({ locals, url, request }) => {
 		isAdmin,
 		circleName,
 		members,
-		imports
+		imports,
+		backup
 	};
 };
 

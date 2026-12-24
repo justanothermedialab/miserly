@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { createDb } from '../src/lib/server/db/client';
-import { runMigrations, migrationFiles, splitStatements } from '../src/lib/server/db/migrate';
+import { NewerDatabaseError, runMigrations, migrationFiles, splitStatements } from '../src/lib/server/db/migrate';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BROKEN_DIR = path.join(here, 'fixtures', 'broken-migrations');
@@ -306,6 +306,17 @@ describe('migration: forward-only, user_version-keyed', () => {
     const again = runMigrations(dbPath);
     expect(again.applied).toBe(0);
     expect(again.version).toBe(TOTAL);
+  });
+
+  it("refuses a newer version's file and leaves it as it was", () => {
+    const dbPath = tmpDbPath();
+    runMigrations(dbPath);
+    const older = migrationsUpTo(TOTAL - 1);
+    const before = fs.readFileSync(dbPath);
+    expect(() => runMigrations(dbPath, older)).toThrow(NewerDatabaseError);
+    expect(fs.readFileSync(dbPath).equals(before)).toBe(true);
+    expect(fs.existsSync(`${dbPath}.bak`)).toBe(false);
+    expect(runMigrations(dbPath).version).toBe(TOTAL); // the newer build still opens it
   });
 });
 

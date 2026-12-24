@@ -1,5 +1,63 @@
 # Changelog
 
+## 26.12.1 preview, 2026-12-26
+
+Miserly on your phone. If you run the Docker image, open its address in your phone's browser:
+Miserly now has a layout made for a phone, for adding, changing and searching transactions, your
+accounts, reports, settings and the rest.
+
+**Download:** `Miserly-preview-26.12.1-portable.zip` below for Windows 10 and 11, or the Docker
+image `ghcr.io/justanothermedialab/miserly:26.12.1`. Microsoft Store users get the update from the
+Store once Microsoft has checked it.
+
+### New
+
+- **A phone layout.** It needs the Docker image and a phone that can reach that machine. Installing
+  it as an app needs HTTPS. It's been tried on Android, not yet on an iPhone. The guide has the
+  steps under [On your phone](https://miserly.jamlab.in/docs/phone/).
+- **A narrow window.** The Windows app can be made as narrow as a phone, and has the phone's layout
+  then.
+- **Undo** after changing an amount, after Update value, and after Set category.
+- **Daily backups.** Miserly makes a backup of your data file once a day and keeps the last 10, in a
+  folder called **backups** next to it. Settings shows when the last one was made. The guide has the
+  steps for [going back to one](https://miserly.jamlab.in/docs/your-data/#backups).
+- **A Blue accent** in Settings, and Windows' own accent colour first in the list.
+
+### Better
+
+- The monthly average in Reports leaves out the month that isn't finished.
+- Within a day, the transaction you added last comes first in Recent activity, All transactions and
+  To categorize.
+- Miserly asks before Back, a reload or a closed tab throws away what you typed.
+- A first month is no longer compared with an empty one.
+- An account keeps its filter and sort when you leave it and come back, and after a reload.
+- Miserly says when a transaction is dated before its account's start date, which net worth leaves
+  out, and can move the start date for you.
+- Miserly asks you to check a year that looks mistyped, such as 0026 or 2206.
+- A filtered export has its own file name.
+- Closing a shared account names the other people and their part of what is left.
+
+### Fixed
+
+- Sorting a long list no longer shows the wrong transactions first while the rest load.
+- A date like 30 February and an amount that's too large now say what is wrong.
+- Quick add's Account and Payee lists no longer open by themselves after a save.
+- When the disk is completely full, Miserly still opens and shows everything. Nothing new is saved
+  until there's room.
+- In a small or zoomed window, or on a tablet held upright, payee and account names no longer
+  disappear from the lists.
+- A split can no longer start before the person joined the account, where it did nothing.
+- Importing from Actual no longer replaces the usual category of payees you already had.
+- Reopening an account says why it's empty and how to bring the money back.
+- The close dialog's buttons no longer run past its edge.
+- A password manager can tell whose password is being changed.
+- A data file from a newer version is refused and left as it was, and Miserly says why when it can't
+  start.
+- "Update value" shows its whole amount, a report on a time before you started reads the right way
+  round, and no change this month is no longer shown in green.
+
+The Windows app is on Electron 45, and is a larger download than before.
+
 ## 26.12.0 preview, 2026-12-21
 
 A fix for Add account. In 26.11.0, clicking any type other than Bank account in the Add account

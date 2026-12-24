@@ -16,14 +16,14 @@ These are yours only; other people on the same Miserly keep their own.
 - Amounts in other currencies: written like your totals' currency, or the way that currency is
   usually written.
 - Theme: System (follows your computer's light or dark setting), Light, Dark or Black.
-- Accent colour: the colour of buttons, selection and links (Ink, Gold, Teal, Lime, and
-  on the Windows app your Windows accent colour).
+- Accent colour: the colour of buttons, selection and links (Ink, Gold, Blue, Teal or
+  Lime). The Windows app also has your own Windows accent colour, first in the list.
 - Short amounts in totals: shows totals such as ₹12.4 L in the left-hand list, headlines and
   charts. Tables keep the full amount.
 
 ## Group
 
-The group's name, shown under your name in the left-hand list. Leave it blank for none. The
+The group's name, shown under your name in the menu at the top right. Leave it blank for none. The
 admin also manages **Members** here: see [People and sharing](people-and-sharing.md).
 
 ## Currencies
@@ -44,8 +44,8 @@ Brings in Actual Budget's export, and lists past imports with **Undo import**. S
 
 ## Your data
 
-On the Windows app: where your data file is, with **Copy path** and **Open folder**. See
-[Your data](your-data.md).
+When the last [backup](your-data.md#backups) was made. On the Windows app, also where your data file
+is, with **Copy path** and **Open folder**.
 
 ## Zoom and shortcuts
 

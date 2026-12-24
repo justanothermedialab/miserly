@@ -29,6 +29,7 @@ This is a preview. You can use it every day, but expect rough edges.
 |---|---|
 | [Quick start](quick-start.md) | From unzipping to your first transaction |
 | [Install](install.md) | The Windows app, Docker, and updating later |
+| [On your phone](phone.md) | Opening Miserly on a phone, and adding transactions there |
 | [Coming from Actual](switching-from-actual.md) | Importing your Actual Budget history, step by step |
 | [Accounts](accounts.md) | Bank accounts, cards, deposits, loans, funds, PPF, EPF, NPS, property |
 | [Transactions](transactions.md) | Adding, editing, transfers and the To categorize list |

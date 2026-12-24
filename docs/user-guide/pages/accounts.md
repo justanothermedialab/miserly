@@ -94,12 +94,28 @@ together, or **All accounts** for everything.
 
 ![All accounts](images/accounts.png)
 
+## Transactions from before the start date
+
+An account that began with an amount starts on its **As of** date. You can still add an older
+transaction, and the balance counts it, but net worth counts the account only from its start date.
+
+Miserly says so under the date as you add one, with a box to tick to change the start date. If you
+leave it, the account's page says how many are older than its start date and has a button to change
+it. Changing the start date doesn't change the balance.
+
 ## Changing or closing an account
 
 Open the account and click **Edit account** to rename it, change its details or close it.
 
-**Close account** keeps its history but takes it out of your totals and lists. On All accounts,
-**Show closed** lists closed accounts; open one and reopen it from **Edit account**. If the
-account still holds money, Miserly asks where it went: pick the account and click **Move and
-close**, or write it off as a loss. If it still owes money, pick the account that paid it
-(**Pay and close**) or close it with an adjustment to zero.
+**Close account** keeps its history but takes it out of your totals and lists. If the account still
+holds money, Miserly asks where it went: pick the account and click **Move and close**, or write it
+off as a loss. If it still owes money, pick the account that paid it (**Pay and close**) or close it
+with an adjustment to zero.
+
+If you share the account, it closes for the others too. Miserly first shows each person's part of
+what's left, such as "Bob's share is ₹5,000 (50%)". The whole amount goes to the account you pick,
+so settle their part with them yourself.
+
+To reopen an account, turn on **Show closed** on All accounts, open it and use **Edit account**. Its
+balance is zero if the money was moved out when it closed. Miserly says where it went; delete that
+transfer to bring the money back.

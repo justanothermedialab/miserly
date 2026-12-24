@@ -18,7 +18,8 @@ where a displayed total disagrees with `opening + Σtx` over the same ordered se
 
 Transactions sort by **`(date, sequence)`**, never by row id / insert order. `sequence` is a stable
 monotonic tiebreaker within a date, assigned on insert and reorderable. Every balance computation and
-every register sorts this way. This is the concrete fix for an earlier prototype's `id<=up_to_id` fragility and
+every register sorts this way. A list over several accounts goes by date, then by when a row was added,
+and never contradicts an account's own order (D4 RD10). This is the concrete fix for an earlier prototype's `id<=up_to_id` fragility and
 Actual's same-date running-balance bug (#3928), and it is what makes back-dated edits and same-date
 reordering correct.
 

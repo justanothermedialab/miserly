@@ -38,7 +38,7 @@ import * as schema from './db/schema';
 import type { Db } from './db/client';
 import { accountBalance } from './db/balances';
 import { ledgerCuts, todayCuts } from './ledger-cuts';
-import { accountsVisibleTo, accountsHeldBefore, viewerStretches, SINCE_START } from './visibility';
+import { accountsVisibleTo, accountsHeldBefore, holdsOnDate, isAccountVisibleTo, viewerStretches, SINCE_START } from './visibility';
 import { normalizeName } from './names';
 import { nextSequenceOn, ClosedAccountError } from './transactions';
 import { reconcileMarks, postValuationMark } from './marks';
@@ -228,7 +228,7 @@ export async function createAccount(
     throw new Error('createAccount: opening date is required for a non-zero opening balance');
   }
   if (openingDate !== null && !isRealDate(openingDate)) {
-    throw new Error(`createAccount: opening date must be a real day as 'YYYY-MM-DD', got '${openingDate}'`);
+    throw new OpeningDateError('Enter a valid date');
   }
   refuseFutureStart(openingDate);
 
@@ -397,7 +397,7 @@ export async function setOpeningBalance(
     throw new Error('setOpeningBalance: opening date is required for a non-zero opening balance');
   }
   if (date !== null && !isRealDate(date)) {
-    throw new Error(`setOpeningBalance: opening date must be a real day as 'YYYY-MM-DD', got '${date}'`);
+    throw new OpeningDateError('Enter a valid date');
   }
   if (date !== account.openingDate) {
     refuseFutureStart(date);
@@ -429,6 +429,32 @@ export async function setOpeningBalance(
     .where(eq(schema.accounts.id, accountId))
     .get()!;
   return toSummary(sqlite, updated);
+}
+
+/** The rows dated before an account's start date (C4 RD5 allows them; the net worth line leaves them out):
+ *  how many, the first one's date and the start. Null when there are none, or no start. */
+export function rowsBeforeStart(database: Db, accountId: string): { readonly count: number; readonly first: string; readonly start: string } | null {
+  const r = database.sqlite
+    .prepare(
+      `SELECT COUNT(*) AS n, MIN(t.date) AS first, a.opening_date AS start FROM accounts a
+       JOIN transactions t ON t.account_id = a.id AND t.deleted_at IS NULL AND t.date < a.opening_date
+       WHERE a.id = ? AND a.deleted_at IS NULL AND a.status = 'open'`,
+    )
+    .get(accountId) as { n: number; first: string | null; start: string | null };
+  return r.first === null || r.start === null ? null : { count: r.n, first: r.first, start: r.start };
+}
+
+/**
+ * Move an account's start date back to its first row (F1 RD26), so the net worth line counts every row. The
+ * opening amount stays, and with it every balance. Only someone who holds the account from its start
+ * may, as in Edit account. The new date, or null when there was nothing to move or it isn't theirs to.
+ */
+export async function moveStartToFirstRow(database: Db, userId: string, accountId: string): Promise<string | null> {
+  const before = rowsBeforeStart(database, accountId);
+  if (!before || !(await isAccountVisibleTo(database.db, userId, accountId)) || !holdsOnDate(database.db, userId, accountId, SINCE_START)) return null;
+  const account = database.db.select({ openingPaise: schema.accounts.openingPaise }).from(schema.accounts).where(eq(schema.accounts.id, accountId)).get()!;
+  await setOpeningBalance(database, accountId, account.openingPaise, before.first);
+  return before.first;
 }
 
 export interface CloseAccountOptions {

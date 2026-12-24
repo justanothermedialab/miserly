@@ -7,6 +7,9 @@
 	import StatusBar from '$lib/components/StatusBar.svelte';
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
+	import PhoneField from '$lib/components/phone/PhoneField.svelte';
+	import PhoneStart from '$lib/components/phone/PhoneStart.svelte';
+	import { usePhone } from '$lib/phone-context.svelte';
 	import { keepValues } from '$lib/forms';
 	import type { ActionData, PageData } from './$types';
 
@@ -15,23 +18,35 @@
 	// A failed sign-in keeps the username, clears the password and puts the
 	// cursor back in it (or in the username when that's empty).
 	function onFailure(f: HTMLFormElement): boolean {
-		const user = f.querySelector<HTMLInputElement>('#username');
-		const pass = f.querySelector<HTMLInputElement>('#password');
+		const user = f.querySelector<HTMLInputElement>('[name=username]');
+		const pass = f.querySelector<HTMLInputElement>('[name=password]');
 		if (pass) pass.value = '';
 		(user && user.value.trim() === '' ? user : pass)?.focus();
 		return true;
 	}
+	const phone = usePhone();
+	const title = $derived(page.url.searchParams.has('switch') ? 'Sign in as another member' : 'Sign in');
+	const action = $derived(`?redirectTo=${encodeURIComponent(data.redirectTo)}`);
+	/** The server's own words, but for the usual case. */
+	const wrong = $derived(form?.message === 'Invalid username or password' ? "That username and password don't match" : form?.message);
 </script>
 
+{#if phone.current}
+<PhoneStart {title} label="Sign in" {action} onfailure={onFailure}>
+	<PhoneField label="Username" name="username" input="username" autocomplete="username" required placeholder="e.g. priya" enterkeyhint="next" />
+	<PhoneField label="Password" name="password" input="password" autocomplete="current-password" required error={wrong} enterkeyhint="go" />
+	<p class="px-4 pt-3 text-body text-text-muted">Ask your group's admin for a login.</p>
+</PhoneStart>
+{:else}
 <div class="grid min-h-screen place-items-center p-6">
-	<div class="w-[min(400px,94vw)]">
+	<div class="w-full max-w-100">
 		<!-- The splash's mark and name, in the same place: launch to sign-in,
 		     nothing moves; no title-bar rule on signed-out pages. -->
 		<div class="mb-4 flex flex-col items-center gap-3.5">
 			<Logomark size={44} />
 			<span class="text-body font-semibold tracking-[-0.01em]">Miserly</span>
 		</div>
-		<p class="mb-5 text-center text-body text-text-muted">{page.url.searchParams.has('switch') ? 'Sign in as another member' : 'Sign in'}</p>
+		<p class="mb-5 text-center text-body text-text-muted">{title}</p>
 
 		<Card.Root class="py-0">
 			<Card.Content class="p-6">
@@ -40,7 +55,7 @@
 				{/if}
 				<form
 					method="POST"
-					action={`?redirectTo=${encodeURIComponent(data.redirectTo)}`}
+					{action}
 					use:enhance={keepValues({ resetOnSuccess: false, onFailure })}
 					class="flex flex-col gap-3"
 				>
@@ -70,3 +85,4 @@
 		</Card.Root>
 	</div>
 </div>
+{/if}

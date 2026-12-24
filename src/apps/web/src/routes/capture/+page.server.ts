@@ -10,6 +10,7 @@ import { isRealDate } from '$lib/dates';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { getDb } from '$lib/server/db/instance';
+import { moveStartToFirstRow } from '$lib/server/accounts';
 import {
 	createTransaction,
 	AccountNotFoundError,
@@ -23,10 +24,11 @@ import {
 	CurrencyMismatchError,
 	AmbiguousFxInputError
 } from '$lib/server/transfers';
-import { parseForm, transactionCreateSchema } from '$lib/server/validation';
+import { amountProblem, parseForm, transactionCreateSchema } from '$lib/server/validation';
+import { wrongYear } from '$lib/server/clock';
 import { parseRateToScaled } from '$lib/server/rates';
 import { textProblem } from '$lib/text-limits';
-import { isInlineTransfer, addInlineTransfer } from '$lib/server/inline-transfer';
+import { isInlineTransfer, createInlineTransfer } from '$lib/server/inline-transfer';
 
 export const load: PageServerLoad = () => {
 	// Not a real page — the overlay lives in the layout. Land somewhere useful.
@@ -47,12 +49,20 @@ export const actions: Actions = {
 
 		const parsed = parseForm(transactionCreateSchema, form);
 		if (!parsed.success) return fail(400, { errors: parsed.errors });
+		const year = wrongYear(parsed.data.date);
+		if (year) return fail(400, { errors: { date: year } });
+
+		// The tick under Date: it is dated before the account's start, and the start moves with it (F1 RD26).
+		const moveStarts = async (ids: string[]) => {
+			if (form.get('moveStart') !== '1') return;
+			for (const id of ids) if (id !== '') await moveStartToFirstRow(getDb(), user.id, id);
+		};
 
 		// "Transfer → <account>" in Payee makes a linked pair, as in the register's entry row (owner
 		// Quick Add works like the register).
 		if (isInlineTransfer(parsed.data.payeeName)) {
 			try {
-				const errors = await addInlineTransfer(getDb(), user.id, accountId, {
+				const made = await createInlineTransfer(getDb(), user.id, accountId, {
 					payeeName: parsed.data.payeeName,
 					transferAccountId: String(form.get('transferAccountId') ?? ''),
 					amountPaise: parsed.data.amountPaise,
@@ -61,8 +71,9 @@ export const actions: Actions = {
 					categoryId: parsed.data.categoryId,
 					received: String(form.get('received') ?? '')
 				});
-				if (errors) return fail(400, { errors });
-				return { added: true, transfer: true };
+				if (typeof made !== 'string') return fail(400, { errors: made });
+				await moveStarts([accountId, String(form.get('transferAccountId') ?? '')]);
+				return { added: true, transfer: true, txId: made };
 			} catch (err) {
 				if (err instanceof AccountNotFoundError)
 					return fail(400, { errors: { account: 'That account is not available' } });
@@ -83,6 +94,7 @@ export const actions: Actions = {
 					notes: parsed.data.notes
 				}
 			);
+			await moveStarts([accountId]);
 			return { added: true, txId: tx.id };
 		} catch (err) {
 			// A not-found/closed account from the overlay is a user-facing field
@@ -118,16 +130,16 @@ export const actions: Actions = {
 		const errors: Record<string, string> = {};
 		if (fromId === '') errors.from = 'Choose a source account';
 		if (toId === '') errors.to = 'Choose a destination account';
-		if (!isRealDate(date)) errors.date = 'Enter a valid date';
+		const year = isRealDate(date) ? wrongYear(date) : 'Enter a valid date';
+		if (year) errors.date = year;
 		if (!/^\d+(\.\d{1,2})?$/u.test(amountRupees)) errors.amount = 'Enter an amount like 500';
 		const notesProblem = notes === null ? null : textProblem(notes, 'note');
 		if (notesProblem) errors.notes = notesProblem;
 		if (Object.keys(errors).length > 0) return fail(400, { errors });
 
 		const amountPaise = Math.round(Number(amountRupees) * 100);
-		if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
-			return fail(400, { errors: { amount: 'Enter a positive amount' } });
-		}
+		const amountWrong = amountProblem(amountPaise);
+		if (amountWrong) return fail(400, { errors: { amount: amountWrong } });
 
 		// Build the optional FX detail. createTransfer requires exactly one of
 		// {rate, toAmountPaise} for a cross-currency pair and rejects both (it never
@@ -147,8 +159,8 @@ export const actions: Actions = {
 			if (!/^\d+(\.\d{1,2})?$/u.test(receivedInput))
 				return fail(400, { errors: { received: 'Enter a received amount' } });
 			const toAmountPaise = Math.round(Number(receivedInput) * 100);
-			if (!Number.isSafeInteger(toAmountPaise) || toAmountPaise <= 0)
-				return fail(400, { errors: { received: 'Enter a positive amount' } });
+			const receivedWrong = amountProblem(toAmountPaise);
+			if (receivedWrong) return fail(400, { errors: { received: receivedWrong } });
 			fx.toAmountPaise = toAmountPaise;
 		}
 

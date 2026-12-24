@@ -12,7 +12,7 @@ export const POST: RequestHandler = async ({ cookies, url }) => {
 		await invalidateSession(db, token);
 	}
 	cookies.delete(sessionCookieName(url), { path: '/' });
-	// Switch account (the account menu): the same sign-out, then a sign-in that
+	// Switch member (the account menu): the same sign-out, then a sign-in that
 	// says it is for another member.
 	throw redirect(303, url.searchParams.has('switch') ? '/signin?switch=1' : '/signin');
 };

@@ -18,15 +18,16 @@ process.env.MISERLY_DB_PATH = DB_PATH;
 import { getDb } from '../src/lib/server/db/instance';
 import * as schema from '../src/lib/server/db/schema';
 import { createAdmin, createMember } from '../src/lib/server/auth/users';
-import { createTransaction, registerView, registerCursorText, parseRegisterCursor, type RegisterCursor } from '../src/lib/server/transactions';
+import { createTransaction, reorderWithinDate, registerView, registerCursorText, parseRegisterCursor, type RegisterCursor } from '../src/lib/server/transactions';
 import { shareAccount } from '../src/lib/server/sharing';
-import { inboxTransactions, inboxPage, inboxSummary, type InboxCursor } from '../src/lib/server/transactions';
+import { inboxTransactions, inboxPage, inboxSummary } from '../src/lib/server/transactions';
 import { GET as inboxRows } from '../src/routes/inbox/rows/+server';
 import { load as inboxLoad } from '../src/routes/inbox/+page.server';
 import { GET as registerRows } from '../src/routes/accounts/[id]/rows/+server';
 import { load as registerLoad } from '../src/routes/accounts/[id]/+page.server';
 import { createTransfer } from '../src/lib/server/transfers';
-import { activityPage, recentActivity, cursorText, parseCursor, type ActivityRow } from '../src/lib/server/dashboard';
+import { activityPage, recentActivity, type ActivityRow } from '../src/lib/server/dashboard';
+import { cursorText, parseCursor, type FeedCursor } from '../src/lib/server/feed-order';
 import { GET as txRows } from '../src/routes/transactions/rows/+server';
 import { load as txLoad } from '../src/routes/transactions/+page.server';
 import { FIRST_PAGE, MAX_FIRST } from '../src/lib/list-pages';
@@ -110,10 +111,32 @@ describe('All transactions by pages', () => {
     const whole = await recentActivity(getDb(), alice.id, 9);
     expect([...first.rows, ...body.rows].map((r) => r.id)).toEqual(whole.map((r) => r.id));
     // Bob's pages never hold Alice's rows, and his one row is all he gets.
-    const bobs = (await (await call(bob, `after=${encodeURIComponent('2999-01-01|0|z')}`)).json()) as { rows: ActivityRow[] };
+    const bobs = (await (await call(bob, `after=${encodeURIComponent('2999-01-01|2999-01-01T00:00:00.000Z|0|z')}`)).json()) as { rows: ActivityRow[] };
     expect(bobs.rows.map((r) => r.accountId)).toEqual([acc.bobs]);
     await expect(call(null, 'after=x')).rejects.toMatchObject({ status: 401 });
     await expect(call(alice, 'after=not-a-cursor')).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('what was added last is first in its day, whichever account it is in; one account keeps its own order', async () => {
+    const add = async (accountId: string, payeeName: string) => {
+      const made = await createTransaction(getDb(), { userId: alice.id }, { accountId, date: '2025-06-05', amountPaise: -1_00, payeeName });
+      await new Promise((r) => setTimeout(r, 3)); // Its time is kept to the millisecond.
+      return made;
+    };
+    for (const n of ['a1', 'a2', 'a3', 'a4']) await add(acc.a, n);
+    await add(acc.b, 'b1');
+    const day = async () => (await recentActivity(getDb(), alice.id, 10_000)).filter((r) => r.date === '2025-06-05');
+    expect((await day()).map((r) => r.payeeName)).toEqual(['b1', 'a4', 'a3', 'a2', 'a1']);
+    // To categorize lists them the same way.
+    expect((await inboxTransactions(getDb(), alice.id)).filter((r) => r.date === '2025-06-05').map((r) => r.payeeName)).toEqual(['b1', 'a4', 'a3', 'a2', 'a1']);
+    await add(acc.a, 'a5');
+    // Moved by hand in the register: the feed's rows of that account follow it.
+    await reorderWithinDate(getDb(), { userId: alice.id }, (await day()).find((r) => r.payeeName === 'a5')!.id, 'down');
+    const register = (await registerView(getDb(), alice.id, acc.a)).rows.filter((r) => r.date === '2025-06-05').map((r) => r.id).reverse();
+    const after = await day();
+    expect(after.filter((r) => r.accountId === acc.a).map((r) => r.id)).toEqual(register);
+    expect(after.map((r) => r.payeeName)).toEqual(['a4', 'a5', 'b1', 'a3', 'a2', 'a1']);
+    for (const limit of [1, 4]) expect((await allPages(limit)).map((r) => r.id)).toEqual((await recentActivity(getDb(), alice.id, 10_000)).map((r) => r.id));
   });
 
   it('a first load is one page, and `?n=` is capped', async () => {
@@ -206,7 +229,7 @@ describe('the Inbox by pages', () => {
     expect(dates).toEqual([...dates].sort().reverse());
     for (const limit of [1, 9, 40]) {
       const out: typeof whole = [];
-      let after: InboxCursor | null = null;
+      let after: FeedCursor | null = null;
       for (let i = 0; i < 1000; i++) {
         const page: Awaited<ReturnType<typeof inboxPage>> = await inboxPage(getDb(), alice.id, { limit, after });
         out.push(...page.rows);
@@ -229,7 +252,7 @@ describe('the Inbox by pages', () => {
     const body = (await (await call(alice, `after=${encodeURIComponent(page.next!)}&limit=5`)).json()) as { rows: typeof whole };
     expect(body.rows).toEqual(whole.slice(10, 15));
     // Bob's Inbox holds only rows he holds (his own, and Alice's HDFC from the day he was given it).
-    const bobs = (await (await call(bob, `after=${encodeURIComponent('2999-01-01|0|z')}&limit=2000`)).json()) as { rows: typeof whole };
+    const bobs = (await (await call(bob, `after=${encodeURIComponent('2999-01-01|2999-01-01T00:00:00.000Z|0|z')}&limit=2000`)).json()) as { rows: typeof whole };
     expect(bobs.rows.every((r) => r.accountId === acc.bobs || (r.accountId === acc.a && r.date >= '2025-03-01'))).toBe(true);
     await expect(call(null, `after=${encodeURIComponent(page.next!)}`)).rejects.toMatchObject({ status: 401 });
     await expect(call(alice, 'after=junk')).rejects.toMatchObject({ status: 400 });

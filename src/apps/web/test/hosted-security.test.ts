@@ -22,7 +22,7 @@ import { actions as signinActions } from '../src/routes/signin/+page.server';
 import { createMember } from '../src/lib/server/auth/users';
 
 // The static/ files a signed-out page loads; the hook keeps its own copy of this list.
-const STATIC_FILES = ['favicon.svg', 'manifest.webmanifest', 'robots.txt', 'THIRD-PARTY-NOTICES.txt'];
+const STATIC_FILES = ['favicon.svg', 'manifest.webmanifest', 'robots.txt', 'THIRD-PARTY-NOTICES.txt', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 
 afterAll(() => {
   getDb().sqlite.close();

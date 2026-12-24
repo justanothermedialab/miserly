@@ -10,6 +10,11 @@
 </p>
 
 <p align="center">
+  An expense and net worth tracker. You enter each transaction yourself, and Miserly<br>
+  adds your bank accounts, cards, investments and loans into one net worth.
+</p>
+
+<p align="center">
   <a href="https://github.com/justanothermedialab/miserly/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/justanothermedialab/miserly?label=release&color=a9822f"></a>
   <a href="LICENSE"><img alt="Licence: AGPL-3.0" src="https://img.shields.io/badge/licence-AGPL--3.0-blue"></a>
   <img alt="Runs on Windows and Docker" src="https://img.shields.io/badge/runs_on-Windows_%7C_Docker-555">
@@ -17,21 +22,30 @@
 </p>
 
 <p align="center">
-  <a href="#install-on-windows"><strong>Download for Windows</strong></a>
-  &nbsp;|&nbsp;
-  <a href="#install-with-docker"><strong>Run with Docker</strong></a>
-  &nbsp;|&nbsp;
-  <a href="https://miserly.jamlab.in/docs/"><strong>User guide</strong></a>
-  &nbsp;|&nbsp;
-  <a href="ROADMAP.md"><strong>Roadmap</strong></a>
+  <a href="https://apps.microsoft.com/detail/9NV8FTQ2SBX3"><picture><source media="(prefers-color-scheme: dark)" srcset="images/ms-store-badge-light.svg"><img src="images/ms-store-badge-dark.svg" height="48" alt="Download from the Microsoft Store"></picture></a>
+  &nbsp;
+  <a href="#install-with-docker"><img src="images/docker-button.svg" height="48" alt="Run it with Docker"></a>
 </p>
 
-An expense and net worth tracker. You enter each transaction yourself, and Miserly adds your bank
-accounts, cards, stocks, mutual funds, property and loans into one net worth, in the currency you
-choose. PPF, EPF, NPS and lakhs and crores are built in too. No bank logins, and your data stays on
-your computer or your own server.
+<p align="center">
+  <a href="https://miserly.jamlab.in/docs/"><strong>User guide</strong></a>
+  &nbsp;|&nbsp;
+  <a href="CHANGELOG.md"><strong>What's new</strong></a>
+  &nbsp;|&nbsp;
+  <a href="ROADMAP.md"><strong>Roadmap</strong></a>
+  &nbsp;|&nbsp;
+  <a href="#install-on-windows"><strong>Portable zip</strong></a>
+</p>
 
-**Status:** preview 26.12.0. It works and has tests, but it's new, so keep a backup of your data file.
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="images/header-dark.png"><img src="images/header-light.png" alt="Miserly on Windows, showing six months of spending by category, and Miserly on a phone, showing the list of accounts"></picture>
+</p>
+
+Track stocks, mutual funds, property and loans in the currency you choose. PPF, EPF, NPS and lakhs
+and crores are built in too. No bank logins, and your data stays on your computer or your own
+server.
+
+**Status:** preview 26.12.1. It works and has tests, but it's new, so keep a backup of your data file.
 
 ![The register of a bank account: date, payee, category, withdrawal, deposit and a running balance](images/register.png)
 
@@ -48,7 +62,9 @@ your computer or your own server.
 - Show amounts in lakhs and crores, or in thousands and millions.
 - Keep accounts in other currencies, converted at rates you set.
 - Share one server with family. Each person's accounts stay private unless they share them.
+- Open it on your phone, if you run it with Docker.
 - Import your data from Actual Budget.
+- Get a backup of your data every day. The last 10 are kept.
 
 ![An EPF account: the balance, the amount invested, the return and a yearly rate, with tabs for the EPF, its EPS and a chart](images/epf-eps.png)
 
@@ -57,7 +73,6 @@ your computer or your own server.
 - **No bank sync.** Miserly never reads your bank, SMS, email or statements.
 - **No automatic prices.** An investment is worth the value you last entered.
 - **No budgeting.** No envelope budgets, rules, scheduled or split transactions, or reconciling.
-- **No phone layout** yet.
 - **Your main currency is fixed** once you set it up, for now.
 
 ![Income and spending by month, with the net and the share of income saved above the chart](images/income-and-spending.png)
@@ -72,7 +87,7 @@ keeps it up to date. Your data is one file in **Miserly data** in your user fold
 
 **Or the portable zip,** with no install:
 
-1. Download `Miserly-preview-26.12.0-portable.zip` from
+1. Download `Miserly-preview-26.12.1-portable.zip` from
    [Releases](https://github.com/justanothermedialab/miserly/releases).
 2. Unzip it and open `Miserly.exe`.
 3. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**. This
@@ -127,9 +142,17 @@ With Podman, use the same commands with `podman` in place of `docker`.
 3. Find the setup code with `docker compose logs miserly`, then open `http://localhost:3000` as
    in the quick start.
 
-The compose file opens Miserly on this machine only. To reach it from your other devices, follow
+The compose file opens Miserly on this machine only. To reach it from your phone and other devices, follow
 the comments at the top of the file: put it behind a proxy with HTTPS (there's a ready example in
 `src/Caddyfile.example`), or, on a home network you trust, open the port to the network.
+
+### On your phone
+
+Open the same address in your phone's browser. Miserly has a layout made for phones, tried on
+Android but not on an iPhone yet. The guide has the steps:
+[On your phone](https://miserly.jamlab.in/docs/phone/).
+
+![Three phone screens: the dashboard, adding a transaction, and an account](docs/user-guide/pages/images/phone.png)
 
 ### Either way
 
@@ -199,7 +222,7 @@ Miserly is free. Sponsorships pay for:
 
 - AI tools to write and check the code, paid monthly
 - Code signing, so Windows and macOS open Miserly without a warning
-- Test machines: an Apple silicon Mac, ARM64 machines, an Android phone, a second monitor and a
+- Test machines: an Apple silicon Mac, ARM64 machines, an iPhone, a second monitor and a
   development machine with more memory
 
 [ROADMAP.md](ROADMAP.md) lists what each level of monthly sponsorship pays for.

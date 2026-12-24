@@ -26,7 +26,8 @@ import type { Handle, ServerInit } from '@sveltejs/kit';
 import { validateSession } from '$lib/server/auth/session';
 import { adminExists, mustChangePassword } from '$lib/server/auth/users';
 import { closeDb, getDb } from '$lib/server/db/instance';
-import { SESSION_CONFIG, sessionCookieName } from '$lib/server/config';
+import { startBackups, stopBackups } from '$lib/server/db/backups';
+import { dbPath, SESSION_CONFIG, sessionCookieName } from '$lib/server/config';
 import { getUserPrefs } from '$lib/server/settings';
 import { TZ_COOKIE, withTimeZone } from '$lib/server/clock';
 import { inLedgerScope } from '$lib/server/ledger-cuts';
@@ -37,11 +38,18 @@ import { currentSetupCode, setupCodeRequired } from '$lib/server/auth/setup-code
 
 // At start, a hosted instance with no admin prints its setup code to the log (H1 RD13, S8).
 export const init: ServerInit = async () => {
-  if (setupCodeRequired() && !(await adminExists(getDb().db))) currentSetupCode();
+  // Opened here so a data file that can't be opened (a newer version's, a failed migration) stops
+  // the start with its reason, instead of an error page on every request.
+  const { db, sqlite } = getDb();
+  if (setupCodeRequired() && !(await adminExists(db))) currentSetupCode();
   // Adapter-node emits this once the server has stopped taking requests (SIGTERM or SIGINT,
   // after open requests finish or SHUTDOWN_TIMEOUT closes them). Closing the database then folds
   // its write-ahead file in, so a stop leaves one complete file.
-  process.once('sveltekit:shutdown', closeDb);
+  process.once('sveltekit:shutdown', () => {
+    stopBackups();
+    closeDb();
+  });
+  startBackups(sqlite, dbPath());
 };
 
 // Only SvelteKit's built assets and the files in static/ skip the gate. Any other path, a dotted
@@ -49,7 +57,17 @@ export const init: ServerInit = async () => {
 // unsigned, held only by each route's own check. A file added to static/
 // is added here too (test/hosted-security.test.ts compares the two). SvelteKit's data fetches
 // (`/route/__data.json`) carry route data and always go through the gate.
-const STATIC_FILES = new Set(['/favicon.svg', '/manifest.webmanifest', '/robots.txt', '/THIRD-PARTY-NOTICES.txt']);
+const STATIC_FILES = new Set([
+  '/favicon.svg',
+  '/manifest.webmanifest',
+  '/robots.txt',
+  '/THIRD-PARTY-NOTICES.txt',
+  // A phone's Home screen.
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon-maskable-512.png',
+  '/apple-touch-icon.png',
+]);
 
 const SIGNED_OUT_BODY_LIMIT = 64 * 1024;
 

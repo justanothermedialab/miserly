@@ -11,19 +11,14 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { ArrowLeftRight, KeyRound, LogOut, Monitor, Moon, Plus, Search, Sun } from '@lucide/svelte';
+	import { Search } from '@lucide/svelte';
 	import ColourIcon from '$lib/components/ColourIcon.svelte';
 	import { fade } from 'svelte/transition';
 	import { linear } from 'svelte/easing';
-	import { applyTheme, type Theme } from '$lib/theme';
-	import { openAddAccount } from '$lib/add-account';
+	import { COMMANDS, PAGES, itemMatches, moreItems, type SearchItem } from '$lib/search-items';
 	import { MODULE_PROFILES, sectionLabel } from '$lib/modules';
 
-	type Item = {
-		id: string; group: string; label: string; words: string; href?: string; run?: () => void;
-		/** A colour icon key (pages, accounts) or a menu glyph (commands); the shortcut, if any. */
-		icon?: string; glyph?: typeof Search; keys?: string;
-	};
+	type Item = SearchItem;
 	type QA = { accounts: { id: string; name: string; label: string; type: string }[]; payees: { id: string; displayName: string }[] } | null;
 
 	let query = $state('');
@@ -33,41 +28,15 @@
 	let signOutForm = $state<HTMLFormElement | null>(null);
 
 	const qa = $derived((page.data as { quickAdd?: QA }).quickAdd ?? null);
-	const fire = (name: string) => () => window.dispatchEvent(new CustomEvent(name));
-	const theme = (t: Theme) => () => applyTheme(t);
 	const ORDER = new Map(MODULE_PROFILES.map((p, i) => [p.type, i]));
 
-	const COMMANDS: Item[] = [
-		{ id: 'c-add', group: 'Actions', label: 'Add transaction', words: 'add transaction new expense income', run: fire('miserly:quickadd'), glyph: Plus, keys: 'Ctrl+Shift+N' },
-		{ id: 'c-transfer', group: 'Actions', label: 'New transfer', words: 'new transfer move money', run: fire('miserly:transfer'), glyph: ArrowLeftRight },
-		{ id: 'c-account', group: 'Actions', label: 'Add account', words: 'add account new', run: () => openAddAccount(), glyph: Plus },
-		{ id: 'c-inbox', group: 'Actions', label: 'To categorize', words: 'categorize inbox uncategorized', href: '/inbox', icon: 'inbox' }
-	];
-	const PAGES: Item[] = ([
-		['/', 'Dashboard', 'home net worth', 'home'],
-		['/transactions', 'All transactions', 'register ledger', 'transactions'],
-		['/reports', 'Reports', 'charts spending income', 'reports'],
-		['/accounts', 'All accounts', 'sections instruments manage', 'accounts'],
-		['/categories', 'Categories', 'groups manage', 'categories'],
-		['/payees', 'Payees', 'merchants merge manage', 'payees'],
-		['/settings', 'Settings', 'preferences members rates accent', 'settings'],
-		['/change-password', 'Change password', 'security', '']
-	] as [string, string, string, string][]).map(([href, label, words, icon]) => ({
-		id: `p-${href}`, group: 'Go to', label, words, href, ...(icon ? { icon } : { glyph: KeyRound })
-	}));
-	const MORE: Item[] = [
-		...(['light', 'dark', 'black', 'system'] as Theme[]).map((t) => ({
-			id: `t-${t}`, group: 'Theme', label: `Theme: ${t.charAt(0).toUpperCase()}${t.slice(1)}`, words: `theme mode appearance ${t}`, run: theme(t),
-			glyph: t === 'light' ? Sun : t === 'system' ? Monitor : Moon
-		})),
-		{ id: 'c-signout', group: 'Account', label: 'Sign out', words: 'sign out log out logout', run: () => signOutForm?.requestSubmit(), glyph: LogOut }
-	];
+	const MORE = moreItems(() => signOutForm?.requestSubmit());
 
 	const PER_GROUP = 6;
 	const items = $derived.by((): Item[] => {
 		const q = query.trim().toLowerCase();
 		if (!q) return [...COMMANDS, ...PAGES];
-		const hit = (i: Item) => `${i.label} ${i.words}`.toLowerCase().includes(q);
+		const hit = (i: Item) => itemMatches(i, q);
 		const accounts = qa?.accounts ?? [];
 		const groups = [...new Set(accounts.map((a) => a.type))]
 			.sort((x, y) => (ORDER.get(x) ?? 99) - (ORDER.get(y) ?? 99))

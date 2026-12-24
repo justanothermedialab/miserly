@@ -122,6 +122,14 @@ export interface ModuleProfile {
   readonly currency?: string;
 }
 
+/** Add account's example name, by type (a loan's by which one it is). */
+const NAME_EXAMPLES: Readonly<Record<string, string>> = {
+  creditCard: 'HDFC Millennia', fd: 'SBI FD 2028', rd: 'Post Office RD', ppf: 'SBI PPF', epf: 'My EPF', 'Home loan': 'SBI home loan', loan: 'Car loan',
+  mutualFunds: 'Parag Parikh Flexi Cap', stocks: 'Zerodha', gold: 'Gold coins', sgb: 'SGB 2023-24 Series III', property: 'Flat in Pune',
+  otherAsset: 'Car', otherLiability: 'Money owed to a friend', nps: 'NPS Tier I', npsTier2: 'NPS Tier II',
+};
+export const nameExample = (type: string, label = ''): string => `e.g. ${NAME_EXAMPLES[label] ?? NAME_EXAMPLES[type] ?? 'HDFC savings'}`;
+
 export type WorkedOut =
   | { readonly kind: 'date'; readonly label: string; readonly from: string; readonly years: number; readonly afterFinancialYear?: boolean }
   | { readonly kind: 'depositedThisYear'; readonly label: string; readonly limitPaise: number };
